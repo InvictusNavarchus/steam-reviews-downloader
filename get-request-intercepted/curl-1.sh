@@ -1,0 +1,17 @@
+curl 'https://steamcommunity.com/app/3263320/reviews/?browsefilter=toprated' \
+  --compressed \
+  -H 'User-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:159.0) Gecko/20100101 Firefox/159.0' \
+  -H 'Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' \
+  -H 'Accept-Language: en-US,en;q=0.9' \
+  -H 'Accept-Encoding: gzip, deflate, br, zstd' \
+  -H 'DNT: 1' \
+  -H 'Connection: keep-alive' \
+  -H 'Referer: https://store.steampowered.com/' \
+  -H 'Cookie: recentlyVisitedAppHubs=1496590%2C3263320; timezoneName=Asia%2FJakarta; browserid=105430711735812723; sessionid=11e0790c8ee2bf5ee32db99f; steamCountry=ID%7C8923202d86b713db8f9a76f221a071df; steamLoginSecure=76561198360974676%7C%7CeyAidHlwIjogIkpXVCIsICJhbGciOiAiRWREU0EiIH0.eyAiaXNzIjogInI6MDAxNl8yOEVGMTk2RV8zNjI0QSIsICJzdWIiOiAiNzY1NjExOTgzNjA5NzQ2NzYiLCAiYXVkIjogWyAid2ViOmNvbW11bml0eSIgXSwgImV4cCI6IDE3OTQwODYyODgsICJuYmYiOiAxNzg1MzU4NDEwLCAiaWF0IjogMTc5Mzk5ODQxMCwgImp0aSI6ICIwMDE4XzI5MTU5QzkzX0ZCN0YyIiwgIm9hdCI6IDE3OTE1NjI5MzAsICJydF9leHAiOiAxODA5NzE0NDYwLCAicGVyIjogMCwgImlwX3N1YmplY3QiOiAiMTU3Ljg1LjIwOC4yMzMiLCAiaXBfY29uZmlybWVyIjogIjE1Ny44NS4yMDguMjMzIiB9.JM8BCEYNuMFXMILjAVpjV1x8NeD2TlJ52pXf0LxLrU3JOCPmWy5I9nvd-VJYl3-cf8m_NUOKHe85YCNMf4tOCg; timezoneOffset=25200,0; app_impressions=3263320@2_9_100010_|3263320@2_9_100010_|3263320@2_9_100010_|3263320@2_9_100010_|3263320@2_9_100010_|3263320@2_9_100010_' \
+  -H 'Upgrade-Insecure-Requests: 1' \
+  -H 'Sec-Fetch-Dest: document' \
+  -H 'Sec-Fetch-Mode: navigate' \
+  -H 'Sec-Fetch-Site: cross-site' \
+  -H 'Sec-Fetch-User: ?1' \
+  -H 'Sec-GPC: 1' \
+  -H 'Priority: u=0, i'
