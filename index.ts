@@ -1,5 +1,18 @@
 export { parseReviewRecord, SteamReviewsClient } from "./src/client.ts";
 export {
+  buildQuerySignature,
+  inferAppIdFromPath,
+  ReviewsDatabase,
+  type AppStats,
+  type ExportFilterOptions,
+  type SavePageOptions,
+  type ScrapeQueryKey,
+  type ScrapeState,
+  type ScrapeStatus,
+  type SearchReviewResult,
+  type UpsertBatchResult,
+} from "./src/db.ts";
+export {
   EUserReviewsAppReviewsFilter,
   EUserReviewsPurchaseType,
   EUserReviewsReviewType,
