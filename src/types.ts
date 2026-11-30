@@ -24,12 +24,14 @@ const optionalNullableInt = z
   .number()
   .int()
   .nullish()
-  .transform((val) => val ?? undefined);
+  .transform((val) => val ?? undefined)
+  .optional();
 
 const optionalNullableString = z
   .string()
   .nullish()
-  .transform((val) => val ?? undefined);
+  .transform((val) => val ?? undefined)
+  .optional();
 
 const nullableBoolWithDefault = (fallback: boolean) =>
   z
@@ -54,11 +56,13 @@ export const hardwareSchema = z.looseObject({
   system_ram: z
     .union([z.number(), z.string()])
     .nullish()
-    .transform((val) => val ?? undefined),
+    .transform((val) => val ?? undefined)
+    .optional(),
   vram_size: z
     .union([z.number(), z.string()])
     .nullish()
-    .transform((val) => val ?? undefined),
+    .transform((val) => val ?? undefined)
+    .optional(),
 });
 
 export const reviewSchema = z.looseObject({
@@ -92,7 +96,10 @@ export const reviewSchema = z.looseObject({
   timestamp_dev_responded: optionalNullableInt,
   primarily_steam_deck: nullableBoolWithDefault(false),
   refunded: nullableBoolWithDefault(false),
-  hardware: hardwareSchema.nullish().transform((val) => val ?? undefined),
+  hardware: hardwareSchema
+    .nullish()
+    .transform((val) => val ?? undefined)
+    .optional(),
 });
 
 export const querySummarySchema = z.looseObject({
@@ -106,7 +113,10 @@ export const querySummarySchema = z.looseObject({
 
 export const getAppReviewsResponseSchema = z.looseObject({
   response: z.looseObject({
-    query_summary: querySummarySchema.nullish().transform((val) => val ?? undefined),
+    query_summary: querySummarySchema
+      .nullish()
+      .transform((val) => val ?? undefined)
+      .optional(),
     reviews: z.array(reviewSchema).default([]),
     cursor: optionalNullableString,
     day_range_used: optionalNullableInt,
@@ -116,7 +126,10 @@ export const getAppReviewsResponseSchema = z.looseObject({
 
 export const rawGetAppReviewsResponseSchema = z.looseObject({
   response: z.looseObject({
-    query_summary: querySummarySchema.nullish().transform((val) => val ?? undefined),
+    query_summary: querySummarySchema
+      .nullish()
+      .transform((val) => val ?? undefined)
+      .optional(),
     reviews: z.array(z.unknown()).default([]),
     cursor: optionalNullableString,
     day_range_used: optionalNullableInt,
