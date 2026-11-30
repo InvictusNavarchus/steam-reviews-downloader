@@ -1,19 +1,19 @@
 # steam-reviews-downloader
 
-High-performance Steam reviews downloader built with modern **Bun**, **TypeScript**, **Ky (v2)**, and **Zod (v4)**.
+High-performance Steam reviews downloader built with **Bun**, **TypeScript**, **bun:sqlite**, **Ky (v2)**, and **Zod (v4)**.
 
-Uses Valve's official, modern [`IUserReviewsService/GetAppReviews/v1`](https://partner.steamgames.com/doc/store/getreviews) service endpoint to download reviews with structured JSON, cursor-based pagination, automatic rate-limit retries, and runtime schema validation.
+Uses Valve's [`IUserReviewsService/GetAppReviews/v1`](https://partner.steamgames.com/doc/store/getreviews) endpoint and ingests directly into a **SQLite (WAL + FTS5)** database for crash-safe resumability, incremental refreshes, fast SQL/AI analysis, and optional lossless `NDJSON` / `JSON` export.
 
 ---
 
 ## Features
 
-- **Modern Stack**: Powered by Bun 1.4+, Ky 2.2, and Zod 4.6 with Standard Schema integration.
-- **Fast & Lightweight**: Fetches up to 100 reviews per request (10x faster than HTML scraping).
-- **Type-Safe**: Full TypeScript types inferred directly from Zod validation schemas.
-- **Robust Pagination**: Cursor-based infinite loop protection and duplicate deduplication.
-- **Rate-Limit Resilient**: Exponential backoff with jitter on HTTP `429` and `5xx` errors.
-- **Streaming Output**: Supports both formatted `JSON` and newline-delimited `NDJSON` streaming for large datasets.
+- **SQLite-First Ingestion (`bun:sqlite`)**: Zero external DB dependencies, WAL mode, atomic per-page commits (reviews + cursor saved together).
+- **Crash-Safe Resume & Incremental Refresh**: Hit `Ctrl+C` or lose network mid-scrape, then re-run the same command to pick up right where it stopped. Use `--refresh` to pull only newly posted (`recent`) or edited (`updated`) reviews.
+- **API-Drift Resilient**: Uses `z.looseObject(...)` and per-review forgiving parsing, storing flat queryable columns alongside untouched `raw_json` so new or weird Steam fields never break a scrape or lose data.
+- **Built-in Full-Text Search (FTS5)**: `reviews_fts` stays synced via triggers for fast keyword/topic searches by you or AI agents.
+- **Lossless Export & Legacy Import**: Stream filtered slices to `ndjson` or `json`, or import existing `.ndjson` / `.json` dumps straight into SQLite.
+- **Rate-Limit Resilient**: Exponential backoff with jitter on HTTP `429` and `5xx` errors, plus duplicate/cursor loop protection.
 
 ---
 
@@ -27,64 +27,152 @@ bun install
 
 ## CLI Usage
 
-### Basic Usage
+### 1. Fetch & Resume (`fetch`, default command)
 
-Download the 100 most recent reviews for an app (e.g. *Carry The Glass*, App ID `3263320`):
+Download all reviews for an app into `./reviews.sqlite` (defaults to `--limit 0` = all reviews, `--db ./reviews.sqlite`):
 
 ```bash
+# Shorthand (bare <appid> defaults to 'fetch')
 bun run src/index.ts 3263320
+
+# Explicit subcommand with options
+bun run src/index.ts fetch 3263320 --filter recent --language english
+
+# Store into a dedicated per-app database instead of the shared reviews.sqlite
+bun run src/index.ts fetch 3263320 --db reviews-3263320.sqlite
 ```
 
-This saves `reviews-3263320.json` in the current directory.
+If interrupted (`Ctrl+C`, network error, or `--limit`), simply re-run the same command to resume from the last committed cursor.
 
-### Advanced Examples
+### 2. Refresh Newest Reviews (`--refresh`)
+
+Pull only newly posted reviews (`--filter recent`) or newly posted + edited reviews (`--filter updated`), stopping automatically once already-stored reviews are reached:
 
 ```bash
-# Download 500 reviews sorted by helpfulness
-bun run src/index.ts 3263320 --limit 500 --filter helpful
-
-# Stream all reviews without limit into an NDJSON file
-bun run src/index.ts 3263320 --limit 0 --format ndjson --output reviews.ndjson
-
-# Download only English positive reviews from Steam purchasers
-bun run src/index.ts 1086940 --language english --review-type positive --purchase-type steam
+bun run src/index.ts fetch 3263320 --refresh
+bun run src/index.ts fetch 3263320 --filter updated --refresh
 ```
 
-### CLI Options
+To reset a saved resume cursor and walk from page 1 again (keeping all existing rows via upsert):
 
+```bash
+bun run src/index.ts fetch 3263320 --fresh
+```
+
+### 3. Export to NDJSON or JSON (`export`)
+
+Stream lossless `raw_json` records from SQLite into `.ndjson` (default) or `.json`:
+
+```bash
+# Export all English negative reviews for app 3263320 to NDJSON
+bun run src/index.ts export --appid 3263320 --language english --review-type negative --format ndjson
+
+# Export up to 500 reviews as formatted JSON array
+bun run src/index.ts export --appid 3263320 --format json --limit 500 --output sample.json
+```
+
+### 4. Import Existing NDJSON / JSON Files (`import`)
+
+Load existing dumps into SQLite without re-scraping Steam (`--appid` is auto-inferred from filenames matching `reviews-<appid>.<ext>`):
+
+```bash
+bun run src/index.ts import reviews-751780.ndjson
+bun run src/index.ts import custom-dump.json --appid 751780
+```
+
+### 5. Inspect Stored Apps & Resume State (`stats`)
+
+```bash
+bun run src/index.ts stats
+bun run src/index.ts stats --appid 3263320
+```
+
+---
+
+### CLI Flags Reference
+
+#### `fetch`
 | Flag | Short | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `--appid` | `-a` | *required* | Steam App ID to fetch reviews for |
-| `--limit` | `-l` | `100` | Max reviews to download (`0` for unlimited) |
+| `--db` | | `./reviews.sqlite` | SQLite database file path |
+| `--limit` | `-l` | `0` | Max reviews to fetch this run (`0` for unlimited) |
 | `--filter` | `-f` | `recent` | Sort order: `recent`, `helpful`, `updated`, `funny` |
-| `--language`| | `all` | API language code (e.g. `english`, `schinese`) or `all` |
+| `--language` | | `all` | API language code (e.g. `english`, `schinese`) or `all` |
 | `--review-type` | | `all` | Filter sentiment: `all`, `positive`, `negative` |
 | `--purchase-type` | | `all` | Purchase source: `all`, `steam`, `non_steam` |
-| `--format` | | `json` | Output format: `json` or `ndjson` |
-| `--output` | `-o` | `reviews-<appid>.<ext>` | Output file path |
-| `--delay` | `-d` | `300` | Delay between consecutive batch requests in ms |
-| `--api-key`| `-k` | `STEAM_API_KEY` env | Optional Steamworks Web API key |
-| `--help` | `-h` | | Show help menu |
+| `--refresh` | | `false` | Pull only newest/edited reviews (`recent` / `updated` only) |
+| `--fresh` | | `false` | Reset saved cursor and restart from page 1 |
+| `--delay` | `-d` | `300` | Delay between consecutive page requests in ms |
+| `--api-key` | `-k` | `STEAM_API_KEY` env | Optional Steamworks Web API key |
+
+#### `export`
+| Flag | Short | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--db` | | `./reviews.sqlite` | SQLite database file path |
+| `--appid` | `-a` | *all apps* | Filter by Steam App ID |
+| `--format` | | `ndjson` | Output format: `ndjson` or `json` |
+| `--output` | `-o` | `reviews[-<appid>].<ext>` | Output file path |
+| `--language` | | `all` | Filter by language |
+| `--review-type` | | `all` | Filter sentiment: `all`, `positive`, `negative` |
+| `--limit` | `-l` | `0` | Max reviews to export (`0` for unlimited) |
+
+---
+
+## SQLite Schema & Example Queries
+
+The database contains three objects:
+- **`reviews`**: Flat, indexed columns (`appid`, `recommendationid`, `author_steamid`, `author_playtime_forever`, `author_playtime_at_review`, `language`, `review`, `voted_up`, `votes_up`, `votes_funny`, `weighted_vote_score`, `timestamp_created`, `timestamp_updated`, `steam_purchase`, `primarily_steam_deck`, `refunded`, `developer_response`, `hardware_json`) plus lossless **`raw_json`**.
+- **`reviews_fts`**: External-content FTS5 index over `review` and `developer_response`.
+- **`scrape_state`**: Resume cursor, status (`in_progress` / `completed`), `pages_fetched`, and `query_summary_json` per `(appid, query_signature)`.
+
+Example queries (great for `sqlite3` or AI agents):
+
+```sql
+-- Sentiment breakdown by language for one game
+SELECT language, COUNT(*) AS total, ROUND(AVG(voted_up) * 100, 1) AS pct_positive
+FROM reviews
+WHERE appid = 751780
+GROUP BY language
+ORDER BY total DESC;
+
+-- Full-text search for negative reviews mentioning crashes/freezes with >= 2h playtime
+SELECT r.recommendationid, r.author_playtime_at_review / 60 AS hours, r.review
+FROM reviews_fts
+JOIN reviews r ON r.rowid = reviews_fts.rowid
+WHERE reviews_fts MATCH 'crash OR freeze'
+  AND r.appid = 751780
+  AND r.voted_up = 0
+  AND r.author_playtime_at_review >= 120
+ORDER BY r.votes_up DESC
+LIMIT 20;
+```
 
 ---
 
 ## Programmatic Usage
 
-You can import and use [`SteamReviewsClient`](file:///home/invictus/scraping/steam-reviews-downloader/src/client.ts) in your own TypeScript applications:
+Import [`SteamReviewsClient`](file:///home/invictus/scraping/steam-reviews-downloader/src/client.ts) and [`ReviewsDatabase`](file:///home/invictus/scraping/steam-reviews-downloader/src/db.ts) directly:
 
 ```ts
-import { SteamReviewsClient, EUserReviewsAppReviewsFilter } from "./src/index.ts";
+import {
+  EUserReviewsAppReviewsFilter,
+  ReviewsDatabase,
+  SteamReviewsClient,
+} from "./index.ts";
 
 const client = new SteamReviewsClient();
+using db = new ReviewsDatabase("reviews.sqlite");
 
-// Stream reviews using an async generator
-for await (const review of client.iterateReviews({
+for await (const page of client.iteratePages({
   appid: 3263320,
-  limit: 250,
   filter: EUserReviewsAppReviewsFilter.Recent,
 })) {
-  console.log(`[${review.voted_up ? "👍" : "👎"}] ${review.author.steamid}: ${review.review.slice(0, 60)}...`);
+  db.upsertBatch(3263320, page.reviews);
 }
+
+const crashMentions = db.searchReviews("crash OR freeze", { appid: 3263320, limit: 10 });
+console.log(crashMentions);
 ```
 
 ---
@@ -92,7 +180,7 @@ for await (const review of client.iterateReviews({
 ## Development & Testing
 
 ```bash
-# Run unit tests
+# Run unit & CLI pipeline tests
 bun test
 
 # Run type checker
