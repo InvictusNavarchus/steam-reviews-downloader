@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { SteamReviewsClient } from "../src/client.ts";
+import { parseReviewRecord, SteamReviewsClient } from "../src/client.ts";
 import { EUserReviewsAppReviewsFilter } from "../src/enums.ts";
 import { getAppReviewsResponseSchema, reviewSchema } from "../src/types.ts";
 
@@ -112,6 +112,47 @@ describe("Steam Reviews Schema Validation", () => {
     expect(parsed.response.reviews.length).toBe(1);
     expect(parsed.response.cursor).toBe("cursor_page_2");
     expect(parsed.response.query_summary?.review_score_desc).toBe("Very Positive");
+  });
+
+  test("preserves unknown fields from Steam API via looseObject", () => {
+    const rawReview = {
+      recommendationid: "555",
+      author: {
+        steamid: "777",
+        playtime_forever: 60,
+        playtime_at_review: 30,
+        new_author_badge: "veteran",
+      },
+      language: "english",
+      review: "Good stuff",
+      timestamp_created: 1700000000,
+      timestamp_updated: 1700000000,
+      voted_up: true,
+      future_valve_field: { tier: "gold" },
+    };
+
+    const parsed = reviewSchema.parse(rawReview) as Record<string, unknown>;
+    expect(parsed.future_valve_field).toEqual({ tier: "gold" });
+    expect((parsed.author as Record<string, unknown>).new_author_badge).toBe("veteran");
+  });
+
+  test("parseReviewRecord preserves raw payload when a single review is malformed", () => {
+    const malformed = {
+      recommendationid: "999",
+      author: null,
+      voted_up: "not-a-boolean",
+      review: "Still worth saving raw",
+    };
+
+    const record = parseReviewRecord(malformed);
+    expect(record).not.toBeNull();
+    expect(record?.recommendationid).toBe("999");
+    expect(record?.review).toBeUndefined();
+    expect(record?.validationWarning).toBeTruthy();
+    expect(record?.raw).toEqual(malformed);
+
+    expect(parseReviewRecord({ review: "no id" })).toBeNull();
+    expect(parseReviewRecord("not-an-object")).toBeNull();
   });
 });
 
@@ -289,6 +330,96 @@ describe("SteamReviewsClient Pagination Logic", () => {
       // Should break after first iteration due to cursor loop protection
       expect(reviews.length).toBe(1);
       expect(callCount).toBe(1);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test("iteratePages yields cursor metadata, handles malformed rows, and honors AbortSignal", async () => {
+    let callCount = 0;
+
+    const mockFetch = async (input: string | URL | Request): Promise<Response> => {
+      callCount++;
+      const urlString = input instanceof Request ? input.url : input.toString();
+      const url = new URL(urlString);
+      const inputJson = JSON.parse(url.searchParams.get("input_json") ?? "{}");
+      const cursor = inputJson.cursor ?? "*";
+
+      if (cursor === "*") {
+        return new Response(
+          JSON.stringify({
+            response: {
+              reviews: [
+                {
+                  recommendationid: "ok-1",
+                  author: { steamid: "user-1", playtime_forever: 50, playtime_at_review: 50 },
+                  language: "english",
+                  review: "Valid review",
+                  timestamp_created: 1700000010,
+                  timestamp_updated: 1700000010,
+                  voted_up: true,
+                  extra_flag: "kept",
+                },
+                {
+                  recommendationid: "weird-2",
+                  author: null,
+                  review: "Malformed author",
+                },
+              ],
+              cursor: "cursor_2",
+              total_matching: 10,
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      return new Response(
+        JSON.stringify({
+          response: {
+            reviews: [
+              {
+                recommendationid: "ok-3",
+                author: { steamid: "user-3", playtime_forever: 10, playtime_at_review: 10 },
+                language: "english",
+                review: "Second page review",
+                timestamp_created: 1700000001,
+                timestamp_updated: 1700000001,
+                voted_up: false,
+              },
+            ],
+            cursor: "cursor_3",
+            total_matching: 10,
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    };
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = mockFetch as unknown as typeof fetch;
+
+    try {
+      const client = new SteamReviewsClient();
+      const controller = new AbortController();
+      const pages = [];
+
+      for await (const page of client.iteratePages({
+        appid: 3263320,
+        delayMs: 0,
+        signal: controller.signal,
+      })) {
+        pages.push(page);
+        controller.abort();
+      }
+
+      expect(callCount).toBe(1);
+      expect(pages.length).toBe(1);
+      expect(pages[0]?.nextCursor).toBe("cursor_2");
+      expect(pages[0]?.reviews.length).toBe(2);
+      expect(pages[0]?.reviews[0]?.raw.extra_flag).toBe("kept");
+      expect(pages[0]?.reviews[1]?.recommendationid).toBe("weird-2");
+      expect(pages[0]?.reviews[1]?.review).toBeUndefined();
     } finally {
       globalThis.fetch = originalFetch;
     }

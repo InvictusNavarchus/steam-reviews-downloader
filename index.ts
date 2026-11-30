@@ -1,4 +1,4 @@
-export { SteamReviewsClient } from "./src/client.ts";
+export { parseReviewRecord, SteamReviewsClient } from "./src/client.ts";
 export {
   EUserReviewsAppReviewsFilter,
   EUserReviewsPurchaseType,
@@ -10,9 +10,12 @@ export {
   reviewSchema,
   querySummarySchema,
   getAppReviewsResponseSchema,
+  rawGetAppReviewsResponseSchema,
   type Author,
   type Hardware,
   type Review,
+  type ReviewRecord,
+  type ReviewPage,
   type QuerySummary,
   type GetAppReviewsResponse,
   type GetAppReviewsParams,
