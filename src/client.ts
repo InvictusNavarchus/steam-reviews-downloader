@@ -23,6 +23,15 @@ export function parseReviewRecord(rawItem: unknown): ReviewRecord | null {
   }
 
   const raw = rawItem as Record<string, unknown>;
+  const rawId = raw.recommendationid;
+  if (
+    (typeof rawId !== "string" && typeof rawId !== "number") ||
+    String(rawId).trim() === ""
+  ) {
+    return null;
+  }
+
+  const normalizedId = String(rawId);
   const parsed = reviewSchema.safeParse(raw);
   if (parsed.success) {
     return {
@@ -32,20 +41,12 @@ export function parseReviewRecord(rawItem: unknown): ReviewRecord | null {
     };
   }
 
-  const rawId = raw.recommendationid;
-  if (
-    (typeof rawId !== "string" && typeof rawId !== "number") ||
-    String(rawId).trim() === ""
-  ) {
-    return null;
-  }
-
   const validationWarning = parsed.error.issues
     .map((issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`)
     .join("; ");
 
   return {
-    recommendationid: String(rawId),
+    recommendationid: normalizedId,
     raw,
     validationWarning,
   };
@@ -304,8 +305,12 @@ export class SteamReviewsClient {
         totalMatching: page.totalMatching,
       });
 
-      // Loop detection: if no new reviews were found or cursor did not advance
-      if (!page.nextCursor || page.nextCursor === cursor || uniqueRecords.length === 0) {
+      // Loop detection: stop if cursor did not advance, or if a page with valid
+      // records contained only duplicates already seen in this session.
+      // Continue past pages whose items were all skipped (e.g. missing IDs) when cursor advances.
+      const allValidRowsWereDuplicates =
+        page.reviews.length > 0 && uniqueRecords.length === 0;
+      if (!page.nextCursor || page.nextCursor === cursor || allValidRowsWereDuplicates) {
         break;
       }
 
@@ -325,10 +330,21 @@ export class SteamReviewsClient {
   async *iterateReviews(
     options: ScrapeReviewsOptions
   ): AsyncGenerator<Review, void, unknown> {
-    for await (const page of this.iteratePages(options)) {
+    const targetLimit =
+      options.limit && options.limit > 0 ? options.limit : Infinity;
+    let validatedYielded = 0;
+
+    for await (const page of this.iteratePages({
+      ...options,
+      limit: undefined,
+    })) {
       for (const record of page.reviews) {
         if (record.review) {
           yield record.review;
+          validatedYielded++;
+          if (validatedYielded >= targetLimit) {
+            return;
+          }
         }
       }
     }

@@ -152,7 +152,25 @@ describe("Steam Reviews Schema Validation", () => {
     expect(record?.raw).toEqual(malformed);
 
     expect(parseReviewRecord({ review: "no id" })).toBeNull();
+    expect(parseReviewRecord({ recommendationid: "", author: { steamid: "1" }, timestamp_created: 1, timestamp_updated: 1, voted_up: true })).toBeNull();
+    expect(parseReviewRecord({ recommendationid: "   ", author: { steamid: "1" }, timestamp_created: 1, timestamp_updated: 1, voted_up: true })).toBeNull();
     expect(parseReviewRecord("not-an-object")).toBeNull();
+
+    // Negative count fails strict schema but fallback preserves raw payload
+    const negativePlaytime = {
+      recommendationid: "neg-1",
+      author: { steamid: "1", playtime_forever: -1, playtime_at_review: 0 },
+      language: "english",
+      review: "Edge case",
+      timestamp_created: 1700000000,
+      timestamp_updated: 1700000000,
+      voted_up: true,
+    };
+    expect(reviewSchema.safeParse(negativePlaytime).success).toBe(false);
+    const fallbackNeg = parseReviewRecord(negativePlaytime);
+    expect(fallbackNeg?.recommendationid).toBe("neg-1");
+    expect(fallbackNeg?.review).toBeUndefined();
+    expect(fallbackNeg?.raw).toEqual(negativePlaytime);
   });
 });
 
@@ -420,6 +438,99 @@ describe("SteamReviewsClient Pagination Logic", () => {
       expect(pages[0]?.reviews[0]?.raw.extra_flag).toBe("kept");
       expect(pages[0]?.reviews[1]?.recommendationid).toBe("weird-2");
       expect(pages[0]?.reviews[1]?.review).toBeUndefined();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test("continues past skipped-only pages with advancing cursors and counts validated yields for iterateReviews limit", async () => {
+    const requestedCursors: string[] = [];
+
+    const mockFetch = async (input: string | URL | Request): Promise<Response> => {
+      const urlString = input instanceof Request ? input.url : input.toString();
+      const url = new URL(urlString);
+      const inputJson = JSON.parse(url.searchParams.get("input_json") ?? "{}");
+      const cursor = inputJson.cursor ?? "*";
+      requestedCursors.push(cursor);
+
+      if (cursor === "*") {
+        // All items skipped (invalid/blank IDs), but cursor advances
+        return new Response(
+          JSON.stringify({
+            response: {
+              reviews: [null, { recommendationid: "  ", review: "blank id" }],
+              cursor: "cursor_2",
+              total_matching: 4,
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      if (cursor === "cursor_2") {
+        // 1 valid + 1 malformed (fallback) record
+        return new Response(
+          JSON.stringify({
+            response: {
+              reviews: [
+                {
+                  recommendationid: "valid-1",
+                  author: { steamid: "u1", playtime_forever: 10, playtime_at_review: 10 },
+                  language: "english",
+                  review: "Good",
+                  timestamp_created: 1700000002,
+                  timestamp_updated: 1700000002,
+                  voted_up: true,
+                },
+                {
+                  recommendationid: "malformed-1",
+                  author: null,
+                  review: "Bad author",
+                },
+              ],
+              cursor: "cursor_3",
+              total_matching: 4,
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      return new Response(
+        JSON.stringify({
+          response: {
+            reviews: [
+              {
+                recommendationid: "valid-2",
+                author: { steamid: "u2", playtime_forever: 20, playtime_at_review: 20 },
+                language: "english",
+                review: "Also good",
+                timestamp_created: 1700000001,
+                timestamp_updated: 1700000001,
+                voted_up: true,
+              },
+            ],
+            cursor: "cursor_4",
+            total_matching: 4,
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    };
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = mockFetch as unknown as typeof fetch;
+
+    try {
+      const client = new SteamReviewsClient();
+      const reviews = await client.fetchAllReviews({
+        appid: 3263320,
+        limit: 2,
+        delayMs: 0,
+      });
+
+      expect(reviews.map((r) => r.recommendationid)).toEqual(["valid-1", "valid-2"]);
+      expect(requestedCursors).toEqual(["*", "cursor_2", "cursor_3"]);
     } finally {
       globalThis.fetch = originalFetch;
     }

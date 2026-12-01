@@ -13,12 +13,26 @@ const stringOrNumberToString = z
   .union([z.string(), z.number()])
   .transform((val) => String(val));
 
-const nullableIntWithDefault = (fallback: number) =>
+const nonBlankId = stringOrNumberToString.refine(
+  (val) => val.trim().length > 0,
+  "ID must not be blank"
+);
+
+const nullableNonNegativeIntWithDefault = (fallback: number) =>
   z
     .number()
     .int()
+    .nonnegative()
     .nullish()
     .transform((val) => val ?? fallback);
+
+const optionalNullableNonNegativeInt = z
+  .number()
+  .int()
+  .nonnegative()
+  .nullish()
+  .transform((val) => val ?? undefined)
+  .optional();
 
 const optionalNullableInt = z
   .number()
@@ -41,12 +55,12 @@ const nullableBoolWithDefault = (fallback: boolean) =>
 
 export const authorSchema = z.looseObject({
   steamid: stringOrNumberToString,
-  num_reviews: optionalNullableInt,
-  playtime_forever: nullableIntWithDefault(0),
-  playtime_last_two_weeks: nullableIntWithDefault(0),
-  playtime_at_review: nullableIntWithDefault(0),
-  deck_playtime_at_review: nullableIntWithDefault(0),
-  last_played: nullableIntWithDefault(0),
+  num_reviews: optionalNullableNonNegativeInt,
+  playtime_forever: nullableNonNegativeIntWithDefault(0),
+  playtime_last_two_weeks: nullableNonNegativeIntWithDefault(0),
+  playtime_at_review: nullableNonNegativeIntWithDefault(0),
+  deck_playtime_at_review: nullableNonNegativeIntWithDefault(0),
+  last_played: nullableNonNegativeIntWithDefault(0),
 });
 
 export const hardwareSchema = z.looseObject({
@@ -66,7 +80,7 @@ export const hardwareSchema = z.looseObject({
 });
 
 export const reviewSchema = z.looseObject({
-  recommendationid: stringOrNumberToString,
+  recommendationid: nonBlankId,
   author: authorSchema,
   language: z
     .string()
@@ -79,8 +93,8 @@ export const reviewSchema = z.looseObject({
   timestamp_created: z.number().int(),
   timestamp_updated: z.number().int(),
   voted_up: z.boolean(),
-  votes_up: nullableIntWithDefault(0),
-  votes_funny: nullableIntWithDefault(0),
+  votes_up: nullableNonNegativeIntWithDefault(0),
+  votes_funny: nullableNonNegativeIntWithDefault(0),
   weighted_vote_score: z
     .union([
       z.number(),
@@ -88,7 +102,7 @@ export const reviewSchema = z.looseObject({
     ])
     .nullish()
     .transform((val) => (val !== undefined && val !== null && !Number.isNaN(val) ? val : 0)),
-  comment_count: nullableIntWithDefault(0),
+  comment_count: nullableNonNegativeIntWithDefault(0),
   steam_purchase: nullableBoolWithDefault(false),
   received_for_free: nullableBoolWithDefault(false),
   written_during_early_access: nullableBoolWithDefault(false),
@@ -103,12 +117,12 @@ export const reviewSchema = z.looseObject({
 });
 
 export const querySummarySchema = z.looseObject({
-  num_reviews: nullableIntWithDefault(0),
+  num_reviews: nullableNonNegativeIntWithDefault(0),
   review_score: optionalNullableInt,
   review_score_desc: optionalNullableString,
-  total_positive: optionalNullableInt,
-  total_negative: optionalNullableInt,
-  total_reviews: optionalNullableInt,
+  total_positive: optionalNullableNonNegativeInt,
+  total_negative: optionalNullableNonNegativeInt,
+  total_reviews: optionalNullableNonNegativeInt,
 });
 
 export const getAppReviewsResponseSchema = z.looseObject({
