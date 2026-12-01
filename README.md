@@ -10,7 +10,7 @@ Uses Valve's [`IUserReviewsService/GetAppReviews/v1`](https://partner.steamgames
 
 - **SQLite-First Ingestion (`bun:sqlite`)**: Zero external DB dependencies, WAL mode, atomic per-page commits (reviews + cursor saved together).
 - **Crash-Safe Resume & Incremental Refresh**: Hit `Ctrl+C` or lose network mid-scrape, then re-run the same command to pick up right where it stopped. Use `--refresh` to pull only newly posted (`recent`) or edited (`updated`) reviews.
-- **API-Drift Resilient**: Uses `z.looseObject(...)` and per-review forgiving parsing, storing flat queryable columns alongside untouched `raw_json` so new or weird Steam fields never break a scrape or lose data.
+- **API-Drift Resilient**: Uses `z.looseObject(...)` and per-review forgiving parsing, storing flat queryable columns alongside untouched `raw_json` for unknown fields and recoverable review records (items missing a valid `recommendationid` or invalid page envelopes may still be skipped or fail).
 - **Built-in Full-Text Search (FTS5)**: `reviews_fts` stays synced via triggers for fast keyword/topic searches by you or AI agents.
 - **Lossless Export & Legacy Import**: Stream filtered slices to `ndjson` or `json`, or import existing `.ndjson` / `.json` dumps straight into SQLite.
 - **Rate-Limit Resilient**: Exponential backoff with jitter on HTTP `429` and `5xx` errors, plus duplicate/cursor loop protection.
@@ -61,7 +61,7 @@ bun run src/index.ts fetch 3263320 --fresh
 
 ### 3. Export to NDJSON or JSON (`export`)
 
-Stream lossless `raw_json` records from SQLite into `.ndjson` (default) or `.json`:
+Stream lossless `raw_json` records from SQLite into `.ndjson` (default) or `.json`. Single-app exports (`--appid <id>`) emit Steam's untouched raw review objects; all-app exports (omitting `--appid`) include each row's `appid` so multi-app dumps identify each game and can round-trip on `import`:
 
 ```bash
 # Export all English negative reviews for app 3263320 to NDJSON
@@ -73,7 +73,7 @@ bun run src/index.ts export --appid 3263320 --format json --limit 500 --output s
 
 ### 4. Import Existing NDJSON / JSON Files (`import`)
 
-Load existing dumps into SQLite without re-scraping Steam (`--appid` is auto-inferred from filenames matching `reviews-<appid>.<ext>`):
+Load existing dumps into SQLite without re-scraping Steam (`--appid` is auto-inferred from filenames matching `reviews-<appid>.<ext>`, or read per-row from all-app exports). `.ndjson` files are streamed line-by-line with O(1) memory and are recommended for large dumps; `.json` array files are loaded into memory before batching:
 
 ```bash
 bun run src/index.ts import reviews-751780.ndjson
@@ -122,9 +122,9 @@ bun run src/index.ts stats --appid 3263320
 ## SQLite Schema & Example Queries
 
 The database contains three objects:
-- **`reviews`**: Flat, indexed columns (`appid`, `recommendationid`, `author_steamid`, `author_playtime_forever`, `author_playtime_at_review`, `language`, `review`, `voted_up`, `votes_up`, `votes_funny`, `weighted_vote_score`, `timestamp_created`, `timestamp_updated`, `steam_purchase`, `primarily_steam_deck`, `refunded`, `developer_response`, `hardware_json`) plus lossless **`raw_json`**.
-- **`reviews_fts`**: External-content FTS5 index over `review` and `developer_response`.
-- **`scrape_state`**: Resume cursor, status (`in_progress` / `completed`), `pages_fetched`, and `query_summary_json` per `(appid, query_signature)`.
+- **`reviews`**: Flat columns (`appid`, `recommendationid`, `author_steamid`, `author_num_reviews`, `author_playtime_forever`, `author_playtime_last_two_weeks`, `author_playtime_at_review`, `author_deck_playtime_at_review`, `author_last_played`, `language`, `review`, `timestamp_created`, `timestamp_updated`, `voted_up`, `votes_up`, `votes_funny`, `weighted_vote_score`, `comment_count`, `steam_purchase`, `received_for_free`, `written_during_early_access`, `developer_response`, `timestamp_dev_responded`, `primarily_steam_deck`, `refunded`, `hardware_json`, `ingested_at`) plus lossless **`raw_json`**. Regular indexes cover `(appid, timestamp_created DESC)`, `(appid, timestamp_updated DESC)`, `(appid, voted_up)`, `(appid, language)`, `(appid, author_playtime_at_review)`, and `(author_steamid)`.
+- **`reviews_fts`**: External-content FTS5 full-text index over `review` and `developer_response`.
+- **`scrape_state`**: Resume cursor (`next_cursor`), partial-refresh continuation cursor (`refresh_cursor`), status (`in_progress` / `completed`), `pages_fetched`, and `query_summary_json` per `(appid, query_signature)`.
 
 Example queries (great for `sqlite3` or AI agents):
 
@@ -152,7 +152,7 @@ LIMIT 20;
 
 ## Programmatic Usage
 
-Import [`SteamReviewsClient`](file:///home/invictus/scraping/steam-reviews-downloader/src/client.ts) and [`ReviewsDatabase`](file:///home/invictus/scraping/steam-reviews-downloader/src/db.ts) directly:
+Import [`SteamReviewsClient`](src/client.ts) and [`ReviewsDatabase`](src/db.ts) directly:
 
 ```ts
 import {

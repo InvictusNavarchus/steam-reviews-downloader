@@ -4,7 +4,13 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { SteamReviewsClient } from "../src/client.ts";
 import { ReviewsDatabase } from "../src/db.ts";
-import { runExport, runFetch, runImport } from "../src/index.ts";
+import {
+  formatEpochDate,
+  parseNonNegativeInt,
+  runExport,
+  runFetch,
+  runImport,
+} from "../src/index.ts";
 
 const tempDirs: string[] = [];
 
@@ -316,7 +322,7 @@ describe("SQLite CLI Pipeline", () => {
     expect(ndjsonLines.length).toBe(1);
     expect(JSON.parse(ndjsonLines[0]!).custom_tag).toBe("v1");
 
-    // Export all apps as valid JSON array
+    // Export all apps as valid JSON array with embedded appid and round-trip into a fresh DB
     const exportJson = await runExport({
       dbPath,
       outputPath: jsonOut,
@@ -324,7 +330,256 @@ describe("SQLite CLI Pipeline", () => {
     });
     expect(exportJson.exportedCount).toBe(3);
 
-    const parsedArray = (await Bun.file(jsonOut).json()) as Array<{ recommendationid: string }>;
-    expect(parsedArray.map((item) => item.recommendationid)).toEqual(["20", "10", "11"]);
+    const parsedArray = (await Bun.file(jsonOut).json()) as Array<{
+      appid?: number;
+      recommendationid: string;
+    }>;
+    expect(parsedArray.map((item) => [item.appid, item.recommendationid])).toEqual([
+      [690040, "20"],
+      [751780, "10"],
+      [751780, "11"],
+    ]);
+
+    const roundTripDbPath = join(dir, "roundtrip.sqlite");
+    const roundTripImport = await runImport({ dbPath: roundTripDbPath, inputPath: jsonOut });
+    expect(roundTripImport).toMatchObject({ totalParsed: 3, inserted: 3, skipped: 0 });
+    {
+      using rtDb = new ReviewsDatabase(roundTripDbPath);
+      expect(rtDb.countReviews(690040)).toBe(1);
+      expect(rtDb.countReviews(751780)).toBe(2);
+    }
+
+    // Export refuses to overwrite the active SQLite database or its WAL sidecar
+    await expect(
+      runExport({ dbPath, outputPath: dbPath, format: "ndjson" })
+    ).rejects.toThrow("must not overwrite the SQLite database");
+    await expect(
+      runExport({ dbPath, outputPath: `${dbPath}-wal`, format: "json" })
+    ).rejects.toThrow("must not overwrite the SQLite database");
+  });
+
+  test("commits first page on AbortController interruption and resumes on next run", async () => {
+    const dir = createTempDir();
+    const dbPath = join(dir, "reviews.sqlite");
+    const controller = new AbortController();
+    const requestedCursors: string[] = [];
+
+    const mockFetch = async (input: string | URL | Request): Promise<Response> => {
+      const urlString = input instanceof Request ? input.url : input.toString();
+      const url = new URL(urlString);
+      const payload = JSON.parse(url.searchParams.get("input_json") ?? "{}");
+      const cursor = payload.cursor ?? "*";
+      requestedCursors.push(cursor);
+
+      if (cursor === "*") {
+        // Trigger Ctrl+C equivalent while page 1 is in-flight
+        controller.abort();
+        return new Response(
+          JSON.stringify({
+            response: {
+              reviews: [reviewFixture("a2", 200)],
+              cursor: "cursor_page_2",
+              total_matching: 2,
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      if (cursor === "cursor_page_2") {
+        return new Response(
+          JSON.stringify({
+            response: {
+              reviews: [reviewFixture("a1", 100)],
+              cursor: "cursor_page_2",
+              total_matching: 2,
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      return new Response(
+        JSON.stringify({ response: { reviews: [], cursor: "cursor_end" } }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    };
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = mockFetch as unknown as typeof fetch;
+
+    try {
+      const client = new SteamReviewsClient();
+      const interruptedRun = await runFetch({
+        appid: 888,
+        dbPath,
+        limit: 0,
+        filter: "recent",
+        languages: ["all"],
+        reviewType: "all",
+        purchaseType: "all",
+        delayMs: 0,
+        refresh: false,
+        fresh: false,
+        signal: controller.signal,
+        client,
+      });
+
+      expect(interruptedRun.interrupted).toBe(true);
+      expect(interruptedRun.inserted).toBe(1);
+      expect(interruptedRun.totalInDbForApp).toBe(1);
+      expect(requestedCursors).toEqual(["*"]);
+
+      const resumedRun = await runFetch({
+        appid: 888,
+        dbPath,
+        limit: 0,
+        filter: "recent",
+        languages: ["all"],
+        reviewType: "all",
+        purchaseType: "all",
+        delayMs: 0,
+        refresh: false,
+        fresh: false,
+        client,
+      });
+
+      expect(resumedRun.interrupted).toBe(false);
+      expect(resumedRun.inserted).toBe(1);
+      expect(resumedRun.totalInDbForApp).toBe(2);
+      expect(requestedCursors).toEqual(["*", "cursor_page_2"]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test("resumes an interrupted partial refresh without stranding newer unseen reviews", async () => {
+    const dir = createTempDir();
+    const dbPath = join(dir, "reviews.sqlite");
+
+    // Seed old review r1
+    {
+      using db = new ReviewsDatabase(dbPath);
+      db.savePage({
+        appid: 600,
+        queryKey: {
+          filter: "recent",
+          languages: ["all"],
+          reviewType: "all",
+          purchaseType: "all",
+        },
+        records: [{ recommendationid: "r1", raw: reviewFixture("r1", 100) }],
+        status: "completed",
+      });
+    }
+
+    const controller = new AbortController();
+    const requestedCursors: string[] = [];
+
+    const mockFetch = async (input: string | URL | Request): Promise<Response> => {
+      const urlString = input instanceof Request ? input.url : input.toString();
+      const url = new URL(urlString);
+      const payload = JSON.parse(url.searchParams.get("input_json") ?? "{}");
+      const cursor = payload.cursor ?? "*";
+      requestedCursors.push(cursor);
+
+      if (cursor === "*") {
+        controller.abort();
+        return new Response(
+          JSON.stringify({
+            response: {
+              reviews: [reviewFixture("r3", 300)],
+              cursor: "refresh_2",
+              total_matching: 3,
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      if (cursor === "refresh_2") {
+        return new Response(
+          JSON.stringify({
+            response: {
+              reviews: [reviewFixture("r2", 200)],
+              cursor: "refresh_3",
+              total_matching: 3,
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      return new Response(
+        JSON.stringify({
+          response: {
+            reviews: [reviewFixture("r1", 100)],
+            cursor: "refresh_4",
+            total_matching: 3,
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    };
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = mockFetch as unknown as typeof fetch;
+
+    try {
+      const client = new SteamReviewsClient();
+
+      // Refresh run 1 interrupted after committing page 1 (r3)
+      const partial = await runFetch({
+        appid: 600,
+        dbPath,
+        limit: 0,
+        filter: "recent",
+        languages: ["all"],
+        reviewType: "all",
+        purchaseType: "all",
+        delayMs: 0,
+        refresh: true,
+        fresh: false,
+        signal: controller.signal,
+        client,
+      });
+
+      expect(partial.interrupted).toBe(true);
+      expect(partial.inserted).toBe(1);
+
+      // Refresh run 2 resumes at refresh_2 (fetches r2, stops at r1) instead of stalling on r3
+      const resumed = await runFetch({
+        appid: 600,
+        dbPath,
+        limit: 0,
+        filter: "recent",
+        languages: ["all"],
+        reviewType: "all",
+        purchaseType: "all",
+        delayMs: 0,
+        refresh: true,
+        fresh: false,
+        client,
+      });
+
+      expect(resumed.inserted).toBe(1);
+      expect(resumed.stoppedEarlyOnRefresh).toBe(true);
+      expect(resumed.totalInDbForApp).toBe(3);
+      expect(requestedCursors).toEqual(["*", "refresh_2", "refresh_3"]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test("validates numeric CLI helpers and safely formats out-of-range timestamps", () => {
+    expect(parseNonNegativeInt("0", "--limit")).toBe(0);
+    expect(parseNonNegativeInt("500", "--limit")).toBe(500);
+    expect(() => parseNonNegativeInt("abc", "--limit")).toThrow("non-negative integer");
+    expect(() => parseNonNegativeInt("-10", "--delay")).toThrow("non-negative integer");
+    expect(() => parseNonNegativeInt("", "--limit")).toThrow("non-negative integer");
+
+    expect(formatEpochDate(1700000000)).toBe("2023-11-14");
+    expect(formatEpochDate(null)).toBe("-");
+    expect(formatEpochDate(8640000000001)).toBe("-");
   });
 });

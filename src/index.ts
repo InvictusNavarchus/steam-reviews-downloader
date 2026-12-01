@@ -43,7 +43,7 @@ Fetch Options:
 
 Export Options:
       --db <file>               SQLite database path (default: ./reviews.sqlite)
-  -a, --appid <number>          Filter by Steam App ID (omit to export all apps)
+  -a, --appid <number>          Filter by Steam App ID (omit to export all apps with per-row appid)
       --format <format>         Output format: ndjson, json (default: ndjson)
   -o, --output <file>           Output file path (default: ./reviews[-<appid>].<format>)
       --language <lang>         Filter by language (default: all)
@@ -52,7 +52,7 @@ Export Options:
 
 Import Options:
       --db <file>               SQLite database path (default: ./reviews.sqlite)
-  -a, --appid <number>          Steam App ID (auto-inferred from reviews-<appid>.<ext> if omitted)
+  -a, --appid <number>          Steam App ID (inferred from reviews-<appid>.<ext> or per-row appid)
 
 Stats Options:
       --db <file>               SQLite database path (default: ./reviews.sqlite)
@@ -115,13 +115,24 @@ function parsePurchaseType(typeStr?: string): {
   }
 }
 
-function parsePositiveInt(raw: string | undefined, label: string): number {
+export function parsePositiveInt(raw: string | undefined, label: string): number {
   if (!raw || !/^\d+$/.test(raw)) {
     throw new Error(`A valid numeric ${label} is required.`);
   }
   const value = Number(raw);
   if (!Number.isSafeInteger(value) || value <= 0) {
     throw new Error(`A valid positive integer ${label} is required.`);
+  }
+  return value;
+}
+
+export function parseNonNegativeInt(raw: string | undefined, label: string): number {
+  if (raw === undefined || !/^\d+$/.test(raw)) {
+    throw new Error(`A valid non-negative integer ${label} is required (got '${raw ?? ""}').`);
+  }
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`A valid non-negative integer ${label} is required (got '${raw}').`);
   }
   return value;
 }
@@ -182,10 +193,16 @@ export async function runFetch(
 
   let initialCursor = "*";
   let resumed = false;
+  let resumedRefresh = false;
 
   if (options.fresh) {
     db.resetScrapeState(options.appid, queryKey);
-  } else if (!options.refresh && existingState) {
+  } else if (options.refresh) {
+    if (existingState?.refresh_cursor) {
+      initialCursor = existingState.refresh_cursor;
+      resumedRefresh = true;
+    }
+  } else if (existingState) {
     if (existingState.status === "completed") {
       const totalInDb = db.countReviews(options.appid);
       console.log(
@@ -213,7 +230,9 @@ export async function runFetch(
   }
 
   const modeLabel = options.refresh
-    ? "Refresh (newest first)"
+    ? resumedRefresh
+      ? "Refresh (resuming interrupted refresh)"
+      : "Refresh (newest first)"
     : resumed
       ? `Resume (after ${existingState?.pages_fetched ?? 0} saved pages)`
       : options.fresh
@@ -261,14 +280,20 @@ export async function runFetch(
     lastTotalMatching = page.totalMatching ?? lastTotalMatching;
     lastQuerySummary = page.querySummary ?? lastQuerySummary;
 
-    const isLastPageFromApi =
-      !page.nextCursor || page.nextCursor === page.cursor || page.reviews.length === 0;
+    const isLastPageFromApi = !page.nextCursor || page.nextCursor === page.cursor;
     if (isLastPageFromApi) {
       sawTerminalCursor = true;
     }
 
     const batchResult = options.refresh
-      ? db.upsertBatch(options.appid, page.reviews)
+      ? db.saveRefreshPage({
+          appid: options.appid,
+          queryKey,
+          records: page.reviews,
+          refreshCursor: isLastPageFromApi ? undefined : page.nextCursor,
+          querySummary: page.querySummary,
+          totalMatching: page.totalMatching,
+        })
       : db.savePage({
           appid: options.appid,
           queryKey,
@@ -278,15 +303,6 @@ export async function runFetch(
           querySummary: page.querySummary,
           totalMatching: page.totalMatching,
         });
-
-    if (options.refresh) {
-      db.touchRefreshMetadata(
-        options.appid,
-        queryKey,
-        page.totalMatching,
-        page.querySummary
-      );
-    }
 
     totalInserted += batchResult.inserted;
     totalUpdated += batchResult.updated;
@@ -298,13 +314,14 @@ export async function runFetch(
       `[Page ${page.pageNumber}] Fetched ${page.fetchedCount} (+${batchResult.inserted} new, ~${batchResult.updated} updated, =${batchResult.unchanged} existing | DB total: ${db.countReviews(options.appid)}${totalInfo})`
     );
 
-    if (options.refresh) {
+    if (options.refresh && page.reviews.length > 0) {
       const reachedSeenBoundary =
         filterInfo.name === "recent"
           ? batchResult.inserted === 0
           : batchResult.inserted === 0 && batchResult.updatedTimestampCount === 0;
 
       if (reachedSeenBoundary) {
+        db.clearRefreshCursor(options.appid, queryKey);
         stoppedEarlyOnRefresh = true;
         console.log("Reached already-stored reviews; stopping refresh early.");
         break;
@@ -316,18 +333,22 @@ export async function runFetch(
   const hitLimitBeforeEnd =
     options.limit > 0 && totalYieldedThisRun >= options.limit && !sawTerminalCursor;
 
-  if (!options.refresh && !interrupted && !hitLimitBeforeEnd) {
-    const totalStored = db.countReviews(options.appid);
+  if (options.refresh) {
+    if (!interrupted && !hitLimitBeforeEnd && !stoppedEarlyOnRefresh) {
+      db.clearRefreshCursor(options.appid, queryKey);
+    }
+  } else if (!interrupted && !hitLimitBeforeEnd) {
+    const totalStoredForQuery = db.countReviewsForQuery(options.appid, queryKey);
     const suspectedStaleCursor =
       resumed &&
       pagesFetched === 0 &&
       existingState?.total_matching !== null &&
       existingState?.total_matching !== undefined &&
-      totalStored < existingState.total_matching;
+      totalStoredForQuery < existingState.total_matching;
 
     if (suspectedStaleCursor) {
       console.warn(
-        `Warning: Resumed cursor returned 0 reviews while DB has ${totalStored} / ~${existingState.total_matching}. The saved cursor may have expired; leaving state as in_progress. Re-run with --fresh to restart safely.`
+        `Warning: Resumed cursor returned 0 reviews while DB has ${totalStoredForQuery} / ~${existingState.total_matching} matching this query. The saved cursor may have expired; leaving state as in_progress. Re-run with --fresh to restart safely.`
       );
     } else {
       db.markScrapeCompleted(
@@ -377,13 +398,36 @@ export interface ExportCommandOptions {
   limit?: number;
 }
 
+function serializeExportRecord(appid: number, rawJson: string, includeAppId: boolean): string {
+  if (!includeAppId) {
+    return rawJson;
+  }
+  const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+  return JSON.stringify({ appid, ...parsed });
+}
+
 export async function runExport(
   options: ExportCommandOptions
 ): Promise<{ exportedCount: number; outputPath: string }> {
+  const resolvedDbPath = resolve(options.dbPath);
+  const resolvedOutputPath = resolve(options.outputPath);
+  if (
+    resolvedOutputPath === resolvedDbPath ||
+    resolvedOutputPath === `${resolvedDbPath}-wal` ||
+    resolvedOutputPath === `${resolvedDbPath}-shm`
+  ) {
+    throw new Error(
+      `Export output path (${resolvedOutputPath}) must not overwrite the SQLite database file.`
+    );
+  }
+
   using db = new ReviewsDatabase(options.dbPath);
   const file = Bun.file(options.outputPath);
   const writer: FileSink = file.writer();
 
+  // Keep single-app exports as untouched raw Steam JSON; attach appid on all-app exports
+  // so multi-app dumps identify each review's game and can round-trip on import.
+  const includeAppId = options.appid === undefined;
   let exportedCount = 0;
 
   try {
@@ -391,19 +435,20 @@ export async function runExport(
       writer.write("[\n");
     }
 
-    for (const rawJson of db.iterateRawJson({
+    for (const row of db.iterateExportRecords({
       appid: options.appid,
       language: options.language,
       reviewType: options.reviewType,
       limit: options.limit,
     })) {
+      const payload = serializeExportRecord(row.appid, row.rawJson, includeAppId);
       if (options.format === "ndjson") {
-        writer.write(`${rawJson}\n`);
+        writer.write(`${payload}\n`);
       } else {
         if (exportedCount > 0) {
           writer.write(",\n");
         }
-        writer.write(`  ${rawJson}`);
+        writer.write(`  ${payload}`);
       }
       exportedCount++;
     }
@@ -431,7 +476,7 @@ export async function runExport(
 export interface ImportCommandOptions {
   dbPath: string;
   inputPath: string;
-  appid: number;
+  appid?: number;
 }
 
 export interface ImportCommandSummary {
@@ -440,6 +485,20 @@ export interface ImportCommandSummary {
   updated: number;
   unchanged: number;
   skipped: number;
+}
+
+function extractRowAppId(raw: Record<string, unknown>): number | undefined {
+  const value = raw.appid;
+  if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) {
+    return value;
+  }
+  if (typeof value === "string" && /^\d+$/.test(value)) {
+    const parsed = Number(value);
+    if (Number.isSafeInteger(parsed) && parsed > 0) {
+      return parsed;
+    }
+  }
+  return undefined;
 }
 
 export async function runImport(
@@ -457,15 +516,20 @@ export async function runImport(
   let updated = 0;
   let unchanged = 0;
   let skipped = 0;
-  let batch: ReviewRecord[] = [];
+  const batchesByApp = new Map<number, ReviewRecord[]>();
+  let bufferedCount = 0;
 
-  const flushBatch = () => {
-    if (batch.length === 0) return;
-    const res = db.upsertBatch(options.appid, batch);
-    inserted += res.inserted;
-    updated += res.updated;
-    unchanged += res.unchanged;
-    batch = [];
+  const flushBatches = () => {
+    if (bufferedCount === 0) return;
+    for (const [appid, records] of batchesByApp) {
+      if (records.length === 0) continue;
+      const res = db.upsertBatch(appid, records);
+      inserted += res.inserted;
+      updated += res.updated;
+      unchanged += res.unchanged;
+    }
+    batchesByApp.clear();
+    bufferedCount = 0;
   };
 
   const pushRawItem = (item: unknown) => {
@@ -474,10 +538,25 @@ export async function runImport(
       skipped++;
       return;
     }
+
+    const rowAppId = options.appid ?? extractRowAppId(record.raw);
+    if (rowAppId === undefined) {
+      throw new Error(
+        `Missing appid for review ${record.recommendationid}. Pass --appid <number> explicitly or import a multi-app export containing per-row appid fields.`
+      );
+    }
+
     totalParsed++;
-    batch.push(record);
-    if (batch.length >= IMPORT_BATCH_SIZE) {
-      flushBatch();
+    let list = batchesByApp.get(rowAppId);
+    if (!list) {
+      list = [];
+      batchesByApp.set(rowAppId, list);
+    }
+    list.push(record);
+    bufferedCount++;
+
+    if (bufferedCount >= IMPORT_BATCH_SIZE) {
+      flushBatches();
     }
   };
 
@@ -504,37 +583,50 @@ export async function runImport(
       for (const rawLine of lines) {
         const line = rawLine.trim();
         if (!line) continue;
+
+        let parsedLine: unknown;
         try {
-          pushRawItem(JSON.parse(line));
+          parsedLine = JSON.parse(line);
         } catch {
           skipped++;
+          continue;
         }
+        pushRawItem(parsedLine);
       }
     }
 
     const tail = (carry + decoder.decode()).trim();
     if (tail) {
+      let parsedTail: unknown;
+      let parseOk = true;
       try {
-        pushRawItem(JSON.parse(tail));
+        parsedTail = JSON.parse(tail);
       } catch {
         skipped++;
+        parseOk = false;
+      }
+      if (parseOk) {
+        pushRawItem(parsedTail);
       }
     }
   }
 
-  flushBatch();
+  flushBatches();
 
   const elapsedSeconds = ((performance.now() - startTime) / 1000).toFixed(2);
+  const targetLabel =
+    options.appid !== undefined ? `App ID ${options.appid}` : "embedded per-row App IDs";
   console.log(
-    `Imported ${totalParsed} reviews for App ID ${options.appid} into ${options.dbPath} in ${elapsedSeconds}s (+${inserted} new, ~${updated} updated, =${unchanged} existing, ${skipped} skipped)`
+    `Imported ${totalParsed} reviews (${targetLabel}) into ${options.dbPath} in ${elapsedSeconds}s (+${inserted} new, ~${updated} updated, =${unchanged} existing, ${skipped} skipped)`
   );
 
   return { totalParsed, inserted, updated, unchanged, skipped };
 }
 
-function formatEpochDate(epoch: number | null): string {
+export function formatEpochDate(epoch: number | null): string {
   if (epoch === null) return "-";
-  return new Date(epoch * 1000).toISOString().slice(0, 10);
+  const date = new Date(epoch * 1000);
+  return Number.isNaN(date.getTime()) ? "-" : date.toISOString().slice(0, 10);
 }
 
 export function runStats(options: { dbPath: string; appid?: number }): void {
@@ -565,8 +657,9 @@ export function runStats(options: { dbPath: string; appid?: number }): void {
     for (const state of states) {
       const totalInfo =
         state.total_matching !== null ? ` / ~${state.total_matching}` : "";
+      const refreshPending = state.refresh_cursor ? " [refresh_pending]" : "";
       console.log(
-        `  App ${state.appid} [${state.status}] filter=${state.filter} lang=${state.languages} type=${state.review_type} purchase=${state.purchase_type} pages=${state.pages_fetched}${totalInfo} updated=${formatEpochDate(state.updated_at)}`
+        `  App ${state.appid} [${state.status}]${refreshPending} filter=${state.filter} lang=${state.languages} type=${state.review_type} purchase=${state.purchase_type} pages=${state.pages_fetched}${totalInfo} updated=${formatEpochDate(state.updated_at)}`
       );
     }
   }
@@ -598,8 +691,8 @@ async function handleFetchCli(args: string[]): Promise<void> {
   }
 
   const appid = parsePositiveInt(values.appid ?? positionals[0], "Steam App ID");
-  const limit = Math.max(0, Number(values.limit ?? "0"));
-  const delayMs = Math.max(0, Number(values.delay ?? "300"));
+  const limit = parseNonNegativeInt(values.limit, "--limit");
+  const delayMs = parseNonNegativeInt(values.delay, "--delay");
   const dbPath = resolve(process.cwd(), values.db ?? DEFAULT_DB_FILE);
   const filterInfo = parseFilter(values.filter);
   const reviewTypeInfo = parseReviewType(values["review-type"]);
@@ -672,7 +765,7 @@ async function handleExportCli(args: string[]): Promise<void> {
     : undefined;
   const format = values.format === "json" ? "json" : "ndjson";
   const reviewTypeInfo = parseReviewType(values["review-type"]);
-  const limit = Math.max(0, Number(values.limit ?? "0"));
+  const limit = parseNonNegativeInt(values.limit, "--limit");
 
   const defaultName =
     appid !== undefined ? `reviews-${appid}.${format}` : `reviews.${format}`;
@@ -715,12 +808,6 @@ async function handleImportCli(args: string[]): Promise<void> {
   const appid = values.appid
     ? parsePositiveInt(values.appid, "Steam App ID")
     : inferredAppId;
-
-  if (appid === undefined) {
-    throw new Error(
-      "Could not infer Steam App ID from filename. Pass --appid <number> explicitly."
-    );
-  }
 
   const dbPath = resolve(process.cwd(), values.db ?? DEFAULT_DB_FILE);
   await runImport({ dbPath, inputPath, appid });
