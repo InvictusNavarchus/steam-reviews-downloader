@@ -18,6 +18,7 @@ export interface ScrapeState {
   review_type: string;
   purchase_type: string;
   next_cursor: string | null;
+  refresh_cursor: string | null;
   status: ScrapeStatus;
   pages_fetched: number;
   total_matching: number | null;
@@ -41,6 +42,20 @@ export interface SavePageOptions {
   status: ScrapeStatus;
   querySummary?: QuerySummary;
   totalMatching?: number;
+}
+
+export interface SaveRefreshPageOptions {
+  appid: number;
+  queryKey: ScrapeQueryKey;
+  records: ReviewRecord[];
+  refreshCursor?: string;
+  querySummary?: QuerySummary;
+  totalMatching?: number;
+}
+
+export interface ExportReviewRow {
+  appid: number;
+  rawJson: string;
 }
 
 export interface ExportFilterOptions {
@@ -318,6 +333,7 @@ CREATE TABLE IF NOT EXISTS scrape_state (
   review_type TEXT NOT NULL,
   purchase_type TEXT NOT NULL,
   next_cursor TEXT,
+  refresh_cursor TEXT,
   status TEXT NOT NULL,
   pages_fetched INTEGER NOT NULL DEFAULT 0,
   total_matching INTEGER,
@@ -415,6 +431,8 @@ ON CONFLICT(appid, recommendationid) DO UPDATE SET
   hardware_json = excluded.hardware_json,
   raw_json = excluded.raw_json,
   ingested_at = excluded.ingested_at
+WHERE reviews.timestamp_updated IS NULL
+   OR (excluded.timestamp_updated IS NOT NULL AND excluded.timestamp_updated >= reviews.timestamp_updated)
 `;
 
 const UPSERT_SCRAPE_STATE_SQL = `
@@ -426,6 +444,7 @@ INSERT INTO scrape_state (
   review_type,
   purchase_type,
   next_cursor,
+  refresh_cursor,
   status,
   pages_fetched,
   total_matching,
@@ -440,6 +459,7 @@ INSERT INTO scrape_state (
   $review_type,
   $purchase_type,
   $next_cursor,
+  NULL,
   $status,
   1,
   $total_matching,
@@ -456,13 +476,54 @@ ON CONFLICT(appid, query_signature) DO UPDATE SET
   updated_at = excluded.updated_at
 `;
 
+const UPSERT_REFRESH_STATE_SQL = `
+INSERT INTO scrape_state (
+  appid,
+  query_signature,
+  filter,
+  languages,
+  review_type,
+  purchase_type,
+  next_cursor,
+  refresh_cursor,
+  status,
+  pages_fetched,
+  total_matching,
+  query_summary_json,
+  started_at,
+  updated_at
+) VALUES (
+  $appid,
+  $query_signature,
+  $filter,
+  $languages,
+  $review_type,
+  $purchase_type,
+  NULL,
+  $refresh_cursor,
+  'completed',
+  0,
+  $total_matching,
+  $query_summary_json,
+  $now,
+  $now
+)
+ON CONFLICT(appid, query_signature) DO UPDATE SET
+  refresh_cursor = excluded.refresh_cursor,
+  total_matching = COALESCE(excluded.total_matching, scrape_state.total_matching),
+  query_summary_json = COALESCE(excluded.query_summary_json, scrape_state.query_summary_json),
+  updated_at = excluded.updated_at
+`;
+
 export class ReviewsDatabase implements Disposable {
   readonly db: Database;
 
   private readonly selectExistingStmt;
   private readonly upsertReviewStmt;
   private readonly upsertScrapeStateStmt;
+  private readonly upsertRefreshStateStmt;
   private readonly savePageTx;
+  private readonly saveRefreshPageTx;
   private readonly upsertBatchTx;
 
   constructor(filename = "reviews.sqlite") {
@@ -473,6 +534,14 @@ export class ReviewsDatabase implements Disposable {
     this.db.run("PRAGMA foreign_keys = ON;");
     this.db.run(SCHEMA_SQL);
 
+    // Lightweight migration for databases created before refresh_cursor existed
+    const scrapeStateColumns = this.db
+      .query<{ name: string }, []>("PRAGMA table_info(scrape_state)")
+      .all();
+    if (!scrapeStateColumns.some((col) => col.name === "refresh_cursor")) {
+      this.db.run("ALTER TABLE scrape_state ADD COLUMN refresh_cursor TEXT;");
+    }
+
     this.selectExistingStmt = this.db.prepare<
       { timestamp_updated: number | null },
       [number, string]
@@ -481,6 +550,7 @@ export class ReviewsDatabase implements Disposable {
     );
     this.upsertReviewStmt = this.db.prepare(UPSERT_REVIEW_SQL);
     this.upsertScrapeStateStmt = this.db.prepare(UPSERT_SCRAPE_STATE_SQL);
+    this.upsertRefreshStateStmt = this.db.prepare(UPSERT_REFRESH_STATE_SQL);
 
     this.upsertBatchTx = this.db.transaction(
       (appid: number, records: ReviewRecord[]): UpsertBatchResult => {
@@ -513,6 +583,31 @@ export class ReviewsDatabase implements Disposable {
         return result;
       }
     );
+
+    this.saveRefreshPageTx = this.db.transaction(
+      (options: SaveRefreshPageOptions): UpsertBatchResult => {
+        const result = this.upsertRecordsInternal(options.appid, options.records);
+        const now = Math.floor(Date.now() / 1000);
+        const querySignature = buildQuerySignature(options.queryKey);
+
+        this.upsertRefreshStateStmt.run({
+          appid: options.appid,
+          query_signature: querySignature,
+          filter: options.queryKey.filter.toLowerCase(),
+          languages: options.queryKey.languages.join(","),
+          review_type: options.queryKey.reviewType.toLowerCase(),
+          purchase_type: options.queryKey.purchaseType.toLowerCase(),
+          refresh_cursor: options.refreshCursor ?? null,
+          total_matching: options.totalMatching ?? null,
+          query_summary_json: options.querySummary
+            ? JSON.stringify(options.querySummary)
+            : null,
+          now,
+        });
+
+        return result;
+      }
+    );
   }
 
   private upsertRecordsInternal(
@@ -534,6 +629,13 @@ export class ReviewsDatabase implements Disposable {
       } else {
         const incomingTs = cols.timestamp_updated;
         const existingTs = existing.timestamp_updated;
+
+        // Never regress a newer stored review with a strictly older or missing-timestamp copy
+        if (existingTs !== null && (incomingTs === null || incomingTs < existingTs)) {
+          unchanged++;
+          continue;
+        }
+
         const hasNewerTimestamp =
           incomingTs !== null && (existingTs === null || incomingTs > existingTs);
 
@@ -556,6 +658,27 @@ export class ReviewsDatabase implements Disposable {
    */
   savePage(options: SavePageOptions): UpsertBatchResult {
     return this.savePageTx(options);
+  }
+
+  /**
+   * Atomically upserts reviews from a refresh page and checkpoints refresh_cursor
+   * without disturbing historical scrape_state next_cursor or status.
+   */
+  saveRefreshPage(options: SaveRefreshPageOptions): UpsertBatchResult {
+    return this.saveRefreshPageTx(options);
+  }
+
+  clearRefreshCursor(appid: number, queryKey: ScrapeQueryKey): void {
+    const querySignature = buildQuerySignature(queryKey);
+    const now = Math.floor(Date.now() / 1000);
+    this.db
+      .query(
+        `UPDATE scrape_state
+         SET refresh_cursor = NULL,
+             updated_at = $now
+         WHERE appid = $appid AND query_signature = $query_signature`
+      )
+      .run({ appid, query_signature: querySignature, now });
   }
 
   /**
@@ -683,9 +806,51 @@ export class ReviewsDatabase implements Disposable {
   }
 
   /**
-   * Streams raw_json strings matching optional filters without loading all rows into memory.
+   * Counts stored reviews matching a specific scrape query's filters
+   * (language, reviewType, purchaseType).
    */
-  *iterateRawJson(options: ExportFilterOptions = {}): Generator<string, void, unknown> {
+  countReviewsForQuery(appid: number, queryKey: ScrapeQueryKey): number {
+    const clauses: string[] = ["appid = ?"];
+    const params: SQLQueryBindings[] = [appid];
+
+    const normalizedLanguages = queryKey.languages
+      .map((lang) => lang.trim().toLowerCase())
+      .filter((lang) => lang.length > 0 && lang !== "all");
+
+    if (normalizedLanguages.length > 0) {
+      const placeholders = normalizedLanguages.map(() => "?").join(", ");
+      clauses.push(`LOWER(language) IN (${placeholders})`);
+      params.push(...normalizedLanguages);
+    }
+
+    const reviewType = queryKey.reviewType.toLowerCase();
+    if (reviewType === "positive") {
+      clauses.push("voted_up = 1");
+    } else if (reviewType === "negative") {
+      clauses.push("voted_up = 0");
+    }
+
+    const purchaseType = queryKey.purchaseType.toLowerCase();
+    if (purchaseType === "steam") {
+      clauses.push("steam_purchase = 1");
+    } else if (purchaseType === "non_steam") {
+      clauses.push("steam_purchase = 0");
+    }
+
+    const row = this.db
+      .query<{ count: number }, SQLQueryBindings[]>(
+        `SELECT COUNT(*) AS count FROM reviews WHERE ${clauses.join(" AND ")}`
+      )
+      .get(...params);
+    return row?.count ?? 0;
+  }
+
+  /**
+   * Streams { appid, rawJson } rows matching optional filters without loading all rows into memory.
+   */
+  *iterateExportRecords(
+    options: ExportFilterOptions = {}
+  ): Generator<ExportReviewRow, void, unknown> {
     const clauses: string[] = [];
     const params: SQLQueryBindings[] = [];
 
@@ -713,20 +878,29 @@ export class ReviewsDatabase implements Disposable {
     }
 
     const sql = `
-      SELECT raw_json
+      SELECT appid, raw_json
       FROM reviews
       ${whereClause}
       ORDER BY appid ASC, timestamp_created DESC, recommendationid DESC
       ${limitClause}
     `;
 
-    const stmt = this.db.prepare<{ raw_json: string }, SQLQueryBindings[]>(sql);
+    const stmt = this.db.prepare<{ appid: number; raw_json: string }, SQLQueryBindings[]>(sql);
     try {
       for (const row of stmt.iterate(...params)) {
-        yield row.raw_json;
+        yield { appid: row.appid, rawJson: row.raw_json };
       }
     } finally {
       stmt.finalize();
+    }
+  }
+
+  /**
+   * Streams raw_json strings matching optional filters without loading all rows into memory.
+   */
+  *iterateRawJson(options: ExportFilterOptions = {}): Generator<string, void, unknown> {
+    for (const row of this.iterateExportRecords(options)) {
+      yield row.rawJson;
     }
   }
 

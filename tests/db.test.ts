@@ -205,6 +205,10 @@ describe("ReviewsDatabase", () => {
     expect(store.searchReviews("vulkan", { appid: 100 }).map((r) => r.recommendationid)).toEqual([
       "fts-1",
     ]);
+    // Verify developer_response-only token is indexed
+    expect(store.searchReviews("shader", { appid: 100 }).map((r) => r.recommendationid)).toEqual([
+      "fts-1",
+    ]);
 
     // Update review text via upsert -> old token removed, new token searchable
     store.upsertBatch(100, [
@@ -283,5 +287,146 @@ describe("ReviewsDatabase", () => {
     expect(inferAppIdFromPath("reviews-751780.ndjson")).toBe(751780);
     expect(inferAppIdFromPath("/tmp/data/reviews-690040.json")).toBe(690040);
     expect(inferAppIdFromPath("custom-export.ndjson")).toBeUndefined();
+  });
+
+  test("preserves newer stored review when an older copy is upserted, while allowing equal-timestamp metadata updates", () => {
+    using store = new ReviewsDatabase(":memory:");
+
+    store.upsertBatch(751780, [
+      makeRecord({
+        recommendationid: "rev-1",
+        timestamp_updated: 200,
+        review: "Updated newer review text",
+        votes_up: 10,
+      }),
+    ]);
+
+    // Strictly older incoming copy must NOT overwrite stored row or FTS index
+    const staleResult = store.upsertBatch(751780, [
+      makeRecord({
+        recommendationid: "rev-1",
+        timestamp_updated: 100,
+        review: "Stale archived review text",
+        votes_up: 1,
+      }),
+    ]);
+
+    expect(staleResult).toEqual({
+      inserted: 0,
+      updated: 0,
+      unchanged: 1,
+      updatedTimestampCount: 0,
+    });
+
+    const storedAfterStale = store.db
+      .query<{ review: string; timestamp_updated: number; votes_up: number; raw_json: string }, [number, string]>(
+        "SELECT review, timestamp_updated, votes_up, raw_json FROM reviews WHERE appid = ? AND recommendationid = ?"
+      )
+      .get(751780, "rev-1");
+
+    expect(storedAfterStale?.review).toBe("Updated newer review text");
+    expect(storedAfterStale?.timestamp_updated).toBe(200);
+    expect(storedAfterStale?.votes_up).toBe(10);
+    expect(JSON.parse(storedAfterStale!.raw_json).review).toBe("Updated newer review text");
+    expect(store.searchReviews("Stale", { appid: 751780 })).toEqual([]);
+    expect(store.searchReviews("Updated", { appid: 751780 }).map((r) => r.recommendationid)).toEqual([
+      "rev-1",
+    ]);
+
+    // Equal-timestamp refresh DOES update mutable metadata such as votes_up
+    store.upsertBatch(751780, [
+      makeRecord({
+        recommendationid: "rev-1",
+        timestamp_updated: 200,
+        review: "Updated newer review text",
+        votes_up: 25,
+      }),
+    ]);
+
+    const storedAfterEqual = store.db
+      .query<{ votes_up: number }, [number, string]>(
+        "SELECT votes_up FROM reviews WHERE appid = ? AND recommendationid = ?"
+      )
+      .get(751780, "rev-1");
+    expect(storedAfterEqual?.votes_up).toBe(25);
+  });
+
+  test("rolls back both review writes and scrape_state when savePage fails mid-transaction", () => {
+    using store = new ReviewsDatabase(":memory:");
+
+    // Install a failing trigger on the second review to force mid-transaction failure
+    store.db.run(`
+      CREATE TRIGGER fail_on_poison BEFORE INSERT ON reviews
+      WHEN new.recommendationid = 'poison'
+      BEGIN
+        SELECT RAISE(ABORT, 'simulated failure');
+      END;
+    `);
+
+    expect(() =>
+      store.savePage({
+        appid: 42,
+        queryKey: DEFAULT_QUERY,
+        records: [
+          makeRecord({ recommendationid: "good-before-poison" }),
+          makeRecord({ recommendationid: "poison" }),
+        ],
+        nextCursor: "cursor_after_poison",
+        status: "in_progress",
+      })
+    ).toThrow("simulated failure");
+
+    expect(store.countReviews(42)).toBe(0);
+    expect(store.getScrapeState(42, DEFAULT_QUERY)).toBeNull();
+  });
+
+  test("tracks refresh_cursor atomically without clobbering historical scrape_state and supports query-scoped counts", () => {
+    using store = new ReviewsDatabase(":memory:");
+
+    store.savePage({
+      appid: 77,
+      queryKey: DEFAULT_QUERY,
+      records: [
+        makeRecord({ recommendationid: "h1", language: "english", voted_up: true, steam_purchase: true }),
+        makeRecord({ recommendationid: "h2", language: "russian", voted_up: false, steam_purchase: false }),
+      ],
+      nextCursor: "hist_cursor_2",
+      status: "in_progress",
+    });
+
+    store.saveRefreshPage({
+      appid: 77,
+      queryKey: DEFAULT_QUERY,
+      records: [
+        makeRecord({ recommendationid: "new-1", language: "english", voted_up: false, steam_purchase: true }),
+      ],
+      refreshCursor: "refresh_page_2",
+    });
+
+    const stateAfterRefreshPage = store.getScrapeState(77, DEFAULT_QUERY);
+    expect(stateAfterRefreshPage?.status).toBe("in_progress");
+    expect(stateAfterRefreshPage?.next_cursor).toBe("hist_cursor_2");
+    expect(stateAfterRefreshPage?.refresh_cursor).toBe("refresh_page_2");
+
+    store.clearRefreshCursor(77, DEFAULT_QUERY);
+    expect(store.getScrapeState(77, DEFAULT_QUERY)?.refresh_cursor).toBeNull();
+
+    // Query-scoped counts match language, sentiment, and purchase filters
+    expect(
+      store.countReviewsForQuery(77, {
+        filter: "recent",
+        languages: ["russian"],
+        reviewType: "all",
+        purchaseType: "all",
+      })
+    ).toBe(1);
+    expect(
+      store.countReviewsForQuery(77, {
+        filter: "recent",
+        languages: ["english"],
+        reviewType: "negative",
+        purchaseType: "steam",
+      })
+    ).toBe(1);
   });
 });
