@@ -27,36 +27,40 @@ bun install
 
 ## CLI Usage
 
+Run `bun run start --help` for the command list and `bun run start <command> --help` for options.
+Pass the App ID to `fetch` as a positional argument or with `--appid` (`-a`).
+Use `--appid` to select an app for `export`, `import`, or `stats`.
+
 ### 1. Fetch & Resume (`fetch`, default command)
 
 Download all reviews for an app into `./reviews.sqlite` (defaults to `--limit 0` = all reviews, `--db ./reviews.sqlite`):
 
 ```bash
 # Shorthand (bare <appid> defaults to 'fetch')
-bun run src/index.ts 3263320
+bun run start 3263320
 
 # Explicit subcommand with options
-bun run src/index.ts fetch 3263320 --filter recent --language english
+bun run start fetch 3263320 --filter recent --language english
 
 # Store into a dedicated per-app database instead of the shared reviews.sqlite
-bun run src/index.ts fetch 3263320 --db reviews-3263320.sqlite
+bun run start fetch 3263320 --db reviews-3263320.sqlite
 ```
 
-If interrupted (`Ctrl+C`, network error, or `--limit`), simply re-run the same command to resume from the last committed cursor.
+If a fetch stops (`Ctrl+C`, network error, or `--limit`), re-run it with the same database, App ID, and filters to resume from the last committed cursor. A completed fetch skips further requests for that query. Use `--refresh` to check for new reviews.
 
 ### 2. Refresh Newest Reviews (`--refresh`)
 
 Pull only newly posted reviews (`--filter recent`) or newly posted + edited reviews (`--filter updated`), stopping automatically once already-stored reviews are reached:
 
 ```bash
-bun run src/index.ts fetch 3263320 --refresh
-bun run src/index.ts fetch 3263320 --filter updated --refresh
+bun run start fetch 3263320 --refresh
+bun run start fetch 3263320 --filter updated --refresh
 ```
 
-To reset a saved resume cursor and walk from page 1 again (keeping all existing rows via upsert):
+A stopped refresh resumes when you repeat the refresh command. Use `--fresh` to reset the saved cursor and start again from page 1 while keeping stored reviews:
 
 ```bash
-bun run src/index.ts fetch 3263320 --fresh
+bun run start fetch 3263320 --fresh
 ```
 
 ### 3. Export to NDJSON or JSON (`export`)
@@ -65,10 +69,10 @@ Stream lossless `raw_json` records from SQLite into `.ndjson` (default) or `.jso
 
 ```bash
 # Export all English negative reviews for app 3263320 to NDJSON
-bun run src/index.ts export --appid 3263320 --language english --review-type negative --format ndjson
+bun run start export --appid 3263320 --language english --review-type negative --format ndjson
 
 # Export up to 500 reviews as formatted JSON array
-bun run src/index.ts export --appid 3263320 --format json --limit 500 --output sample.json
+bun run start export --appid 3263320 --format json --limit 500 --output sample.json
 ```
 
 ### 4. Import Existing NDJSON / JSON Files (`import`)
@@ -76,15 +80,15 @@ bun run src/index.ts export --appid 3263320 --format json --limit 500 --output s
 Load existing dumps into SQLite without re-scraping Steam (`--appid` is auto-inferred from filenames matching `reviews-<appid>.<ext>`, or read per-row from all-app exports). `.ndjson` files are streamed line-by-line with O(1) memory and are recommended for large dumps; `.json` array files are loaded into memory before batching:
 
 ```bash
-bun run src/index.ts import reviews-751780.ndjson
-bun run src/index.ts import custom-dump.json --appid 751780
+bun run start import reviews-751780.ndjson
+bun run start import custom-dump.json --appid 751780
 ```
 
 ### 5. Inspect Stored Apps & Resume State (`stats`)
 
 ```bash
-bun run src/index.ts stats
-bun run src/index.ts stats --appid 3263320
+bun run start stats
+bun run start stats --appid 3263320
 ```
 
 ---
@@ -94,7 +98,7 @@ bun run src/index.ts stats --appid 3263320
 #### `fetch`
 | Flag | Short | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `--appid` | `-a` | *required* | Steam App ID to fetch reviews for |
+| `--appid` | `-a` | *required if no positional App ID* | Steam App ID to fetch reviews for |
 | `--db` | | `./reviews.sqlite` | SQLite database file path |
 | `--limit` | `-l` | `0` | Max reviews to fetch this run (`0` for unlimited) |
 | `--filter` | `-f` | `recent` | Sort order: `recent`, `helpful`, `updated`, `funny` |

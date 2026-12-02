@@ -20,6 +20,11 @@ function createTempDir(): string {
   return dir;
 }
 
+function runCli(cwd: string, ...args: string[]) {
+  const entry = join(import.meta.dir, "../src/index.ts");
+  return Bun.spawnSync([process.execPath, "run", entry, ...args], { cwd });
+}
+
 afterEach(() => {
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
@@ -64,6 +69,39 @@ function reviewFixture(
 }
 
 describe("SQLite CLI Pipeline", () => {
+  test.each([
+    [["exprot"], "Unknown command"],
+    [["export", "101"], "Use --appid"],
+    [["stats", "101"], "Use --appid"],
+    [["import", "first.json", "second.json"], "Unexpected argument"],
+    [["fetch", "101", "--appid=202"], "either as a positional argument or with --appid"],
+    [["fetch", "101", "--filter", "udpated"], "Invalid --filter"],
+    [["fetch", "101", "--purchase-type", "steem"], "Invalid --purchase-type"],
+    [["export", "--appid="], "requires a non-empty value"],
+    [["export", "--review-type", "negatve"], "Invalid --review-type"],
+    [["export", "--format", "jsno"], "Invalid --format"],
+    [["export", "-a", "101", "--appid=202"], "Pass --appid only once"],
+  ] as const)("rejects %j before creating files", async (args, message) => {
+    const dir = createTempDir();
+    const result = runCli(dir, ...args);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain(message);
+    expect(await Bun.file(join(dir, "reviews.sqlite")).exists()).toBe(false);
+    expect(await Bun.file(join(dir, "reviews.ndjson")).exists()).toBe(false);
+  });
+
+  test("shows help for the requested command", () => {
+    const dir = createTempDir();
+    const root = runCli(dir, "--help");
+    const fetch = runCli(dir, "fetch", "--help");
+    const exp = runCli(dir, "help", "export");
+    expect(root.stdout.toString()).toContain("Commands:");
+    expect(fetch.stdout.toString()).toContain("--refresh");
+    expect(exp.exitCode).toBe(0);
+    expect(exp.stdout.toString()).toContain("--format");
+    expect(exp.stdout.toString()).not.toContain("--refresh");
+  });
+
   test("resumes an interrupted fetch from saved cursor and skips when already completed", async () => {
     const dir = createTempDir();
     const dbPath = join(dir, "reviews.sqlite");

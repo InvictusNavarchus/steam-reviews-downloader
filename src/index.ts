@@ -1,4 +1,4 @@
-import { parseArgs } from "util";
+import { parseArgs, type ParseArgsConfig } from "util";
 import { resolve } from "path";
 import type { FileSink } from "bun";
 import { DEFAULT_DELAY_MS, parseReviewRecord, SteamReviewsClient } from "./client.ts";
@@ -17,18 +17,16 @@ import type { QuerySummary, ReviewRecord } from "./types.ts";
 const DEFAULT_DB_FILE = "reviews.sqlite";
 const IMPORT_BATCH_SIZE = 1000;
 
-function printUsage(): void {
-  console.log(`
-Steam Reviews Downloader (SQLite-first Pipeline + Optional JSON/NDJSON Export)
+const commandHelp = {
+  fetch: `Usage: bun run start fetch <appid> [options]
+       bun run start fetch --appid <appid> [options]
+       bun run start <appid> [options]
 
-Usage:
-  bun run src/index.ts fetch <appid> [options]
-  bun run src/index.ts <appid> [options]              (shorthand for 'fetch')
-  bun run src/index.ts export [options]
-  bun run src/index.ts import <file> [options]
-  bun run src/index.ts stats [options]
+Fetch reviews into SQLite. Re-run the same query to resume an incomplete fetch.
+Use --refresh after a completed fetch to check for new or edited reviews.
+Use --fresh to restart at page 1 while keeping stored reviews.
 
-Fetch Options:
+Options:
   -a, --appid <number>          Steam App ID (e.g. 3263320)
       --db <file>               SQLite database path (default: ./reviews.sqlite)
   -l, --limit <number>          Max reviews to fetch this run (default: 0 = unlimited)
@@ -36,43 +34,69 @@ Fetch Options:
       --language <lang>         Language code (e.g. english, schinese) or 'all' (default: all)
       --review-type <type>      Review type: all, positive, negative (default: all)
       --purchase-type <type>    Purchase type: all, steam, non_steam (default: all)
-      --refresh                 Pull only newest/edited reviews from page 1 (recent/updated only)
+      --refresh                 Pull newest/edited reviews (recent/updated only); resumes a pending refresh
       --fresh                   Reset saved resume cursor and restart from page 1
   -d, --delay <ms>              Delay between batch requests in ms (default: ${DEFAULT_DELAY_MS})
-  -k, --api-key <key>           Optional Steam API key (defaults to STEAM_API_KEY env)
+  -k, --api-key <key>           Optional Steam API key (defaults to STEAM_API_KEY env)`,
+  export: `Usage: bun run start export [options]
 
-Export Options:
+Export stored reviews to a file.
+
+Options:
       --db <file>               SQLite database path (default: ./reviews.sqlite)
   -a, --appid <number>          Filter by Steam App ID (omit to export all apps with per-row appid)
       --format <format>         Output format: ndjson, json (default: ndjson)
   -o, --output <file>           Output file path (default: ./reviews[-<appid>].<format>)
       --language <lang>         Filter by language (default: all)
       --review-type <type>      Filter sentiment: all, positive, negative (default: all)
-  -l, --limit <number>          Max reviews to export (default: 0 = unlimited)
+  -l, --limit <number>          Max reviews to export (default: 0 = unlimited)`,
+  import: `Usage: bun run start import <file> [options]
 
-Import Options:
+Import a JSON array or NDJSON dump into SQLite.
+
+Options:
       --db <file>               SQLite database path (default: ./reviews.sqlite)
-  -a, --appid <number>          Steam App ID (inferred from reviews-<appid>.<ext> or per-row appid)
+  -a, --appid <number>          Steam App ID (inferred from reviews-<appid>.<ext> or per-row appid)`,
+  stats: `Usage: bun run start stats [options]
 
-Stats Options:
+Show stored review counts and fetch progress.
+
+Options:
       --db <file>               SQLite database path (default: ./reviews.sqlite)
-  -a, --appid <number>          Optional Steam App ID filter
+  -a, --appid <number>          Optional Steam App ID filter`,
+};
 
-Examples:
-  bun run src/index.ts 3263320
-  bun run src/index.ts fetch 3263320 --refresh
-  bun run src/index.ts fetch 3263320 --db reviews-3263320.sqlite --limit 500
-  bun run src/index.ts export --appid 3263320 --format ndjson --language english
-  bun run src/index.ts import reviews-751780.ndjson
-  bun run src/index.ts stats
-`);
+type Command = keyof typeof commandHelp;
+
+function isCommand(arg: string | undefined): arg is Command {
+  return arg !== undefined && Object.hasOwn(commandHelp, arg);
 }
 
-function parseFilter(filterStr?: string): {
+function printUsage(command?: Command): void {
+  if (command) {
+    console.log(`${commandHelp[command]}\n  -h, --help                    Show this help`);
+    return;
+  }
+
+  console.log(`Steam Reviews Downloader
+
+Usage: bun run start <command> [options]
+       bun run start <appid> [options]
+
+Commands:
+  fetch <appid>  Fetch or resume reviews
+  export         Export stored reviews
+  import <file>  Import a review dump
+  stats          Show stored reviews and fetch progress
+
+Run 'bun run start <command> --help' for command options.`);
+}
+
+function parseFilter(filterStr: string): {
   name: "recent" | "helpful" | "updated" | "funny";
   enumValue: EUserReviewsAppReviewsFilter;
 } {
-  switch (filterStr?.toLowerCase()) {
+  switch (filterStr.toLowerCase()) {
     case "helpful":
       return { name: "helpful", enumValue: EUserReviewsAppReviewsFilter.Helpful };
     case "updated":
@@ -80,38 +104,41 @@ function parseFilter(filterStr?: string): {
     case "funny":
       return { name: "funny", enumValue: EUserReviewsAppReviewsFilter.Funny };
     case "recent":
-    default:
       return { name: "recent", enumValue: EUserReviewsAppReviewsFilter.Recent };
+    default:
+      throw new Error(`Invalid --filter '${filterStr}'. Choose recent, helpful, updated, or funny.`);
   }
 }
 
-function parseReviewType(typeStr?: string): {
+function parseReviewType(typeStr: string): {
   name: "all" | "positive" | "negative";
   enumValue: EUserReviewsReviewType;
 } {
-  switch (typeStr?.toLowerCase()) {
+  switch (typeStr.toLowerCase()) {
     case "positive":
       return { name: "positive", enumValue: EUserReviewsReviewType.Positive };
     case "negative":
       return { name: "negative", enumValue: EUserReviewsReviewType.Negative };
     case "all":
-    default:
       return { name: "all", enumValue: EUserReviewsReviewType.All };
+    default:
+      throw new Error(`Invalid --review-type '${typeStr}'. Choose all, positive, or negative.`);
   }
 }
 
-function parsePurchaseType(typeStr?: string): {
+function parsePurchaseType(typeStr: string): {
   name: "all" | "steam" | "non_steam";
   enumValue: EUserReviewsPurchaseType;
 } {
-  switch (typeStr?.toLowerCase()) {
+  switch (typeStr.toLowerCase()) {
     case "steam":
       return { name: "steam", enumValue: EUserReviewsPurchaseType.Steam };
     case "non_steam":
       return { name: "non_steam", enumValue: EUserReviewsPurchaseType.NonSteamPurchase };
     case "all":
-    default:
       return { name: "all", enumValue: EUserReviewsPurchaseType.All };
+    default:
+      throw new Error(`Invalid --purchase-type '${typeStr}'. Choose all, steam, or non_steam.`);
   }
 }
 
@@ -665,31 +692,60 @@ export function runStats(options: { dbPath: string; appid?: number }): void {
   }
 }
 
+const sharedOptions = {
+  appid: { type: "string", short: "a" },
+  db: { type: "string", default: DEFAULT_DB_FILE },
+  help: { type: "boolean", short: "h" },
+} as const;
+
+function parseCommandArgs<const Options extends NonNullable<ParseArgsConfig["options"]>>(
+  args: string[],
+  options: Options,
+) {
+  const parsed = parseArgs({ args, options, allowPositionals: true, tokens: true });
+  const seenOptions = new Set<string>();
+  for (const token of parsed.tokens) {
+    if (token.kind !== "option") continue;
+    if (seenOptions.has(token.name)) {
+      throw new Error(`Pass --${token.name} only once.`);
+    }
+    if (token.value !== undefined && token.value.trim() === "") {
+      throw new Error(`--${token.name} requires a non-empty value.`);
+    }
+    seenOptions.add(token.name);
+  }
+  return parsed;
+}
+
+function rejectPositionals(command: Command, positionals: string[]): void {
+  if (positionals.length === 0) return;
+  const hint = command === "export" || command === "stats" ? " Use --appid <number> to select an app." : "";
+  throw new Error(`Unexpected argument '${positionals[0]}' for '${command}'.${hint}`);
+}
+
 async function handleFetchCli(args: string[]): Promise<void> {
-  const { values, positionals } = parseArgs({
-    args,
-    options: {
-      appid: { type: "string", short: "a" },
-      db: { type: "string", default: DEFAULT_DB_FILE },
-      limit: { type: "string", short: "l", default: "0" },
-      filter: { type: "string", short: "f", default: "recent" },
-      language: { type: "string", default: "all" },
-      "review-type": { type: "string", default: "all" },
-      "purchase-type": { type: "string", default: "all" },
-      delay: { type: "string", short: "d", default: String(DEFAULT_DELAY_MS) },
-      "api-key": { type: "string", short: "k" },
-      refresh: { type: "boolean", default: false },
-      fresh: { type: "boolean", default: false },
-      help: { type: "boolean", short: "h", default: false },
-    },
-    allowPositionals: true,
+  const { values, positionals } = parseCommandArgs(args, {
+    ...sharedOptions,
+    limit: { type: "string", short: "l", default: "0" },
+    filter: { type: "string", short: "f", default: "recent" },
+    language: { type: "string", default: "all" },
+    "review-type": { type: "string", default: "all" },
+    "purchase-type": { type: "string", default: "all" },
+    delay: { type: "string", short: "d", default: String(DEFAULT_DELAY_MS) },
+    "api-key": { type: "string", short: "k" },
+    refresh: { type: "boolean", default: false },
+    fresh: { type: "boolean", default: false },
   });
 
   if (values.help) {
-    printUsage();
+    printUsage("fetch");
     return;
   }
 
+  rejectPositionals("fetch", positionals.slice(1));
+  if (values.appid !== undefined && positionals.length > 0) {
+    throw new Error("Pass the Steam App ID either as a positional argument or with --appid.");
+  }
   const appid = parsePositiveInt(values.appid ?? positionals[0], "Steam App ID");
   const limit = parseNonNegativeInt(values.limit, "--limit");
   const delayMs = parseNonNegativeInt(values.delay, "--delay");
@@ -739,31 +795,29 @@ async function handleFetchCli(args: string[]): Promise<void> {
 }
 
 async function handleExportCli(args: string[]): Promise<void> {
-  const { values } = parseArgs({
-    args,
-    options: {
-      db: { type: "string", default: DEFAULT_DB_FILE },
-      appid: { type: "string", short: "a" },
-      format: { type: "string", default: "ndjson" },
-      output: { type: "string", short: "o" },
-      language: { type: "string", default: "all" },
-      "review-type": { type: "string", default: "all" },
-      limit: { type: "string", short: "l", default: "0" },
-      help: { type: "boolean", short: "h", default: false },
-    },
-    allowPositionals: true,
+  const { values, positionals } = parseCommandArgs(args, {
+    ...sharedOptions,
+    format: { type: "string", default: "ndjson" },
+    output: { type: "string", short: "o" },
+    language: { type: "string", default: "all" },
+    "review-type": { type: "string", default: "all" },
+    limit: { type: "string", short: "l", default: "0" },
   });
 
   if (values.help) {
-    printUsage();
+    printUsage("export");
     return;
   }
 
+  rejectPositionals("export", positionals);
   const dbPath = resolve(process.cwd(), values.db ?? DEFAULT_DB_FILE);
   const appid = values.appid
     ? parsePositiveInt(values.appid, "Steam App ID")
     : undefined;
-  const format = values.format === "json" ? "json" : "ndjson";
+  const format = values.format;
+  if (format !== "json" && format !== "ndjson") {
+    throw new Error(`Invalid --format '${format}'. Choose ndjson or json.`);
+  }
   const reviewTypeInfo = parseReviewType(values["review-type"]);
   const limit = parseNonNegativeInt(values.limit, "--limit");
 
@@ -783,21 +837,14 @@ async function handleExportCli(args: string[]): Promise<void> {
 }
 
 async function handleImportCli(args: string[]): Promise<void> {
-  const { values, positionals } = parseArgs({
-    args,
-    options: {
-      db: { type: "string", default: DEFAULT_DB_FILE },
-      appid: { type: "string", short: "a" },
-      help: { type: "boolean", short: "h", default: false },
-    },
-    allowPositionals: true,
-  });
+  const { values, positionals } = parseCommandArgs(args, sharedOptions);
 
   if (values.help) {
-    printUsage();
+    printUsage("import");
     return;
   }
 
+  rejectPositionals("import", positionals.slice(1));
   const rawFile = positionals[0];
   if (!rawFile) {
     throw new Error("Input file path is required for 'import'.");
@@ -814,21 +861,14 @@ async function handleImportCli(args: string[]): Promise<void> {
 }
 
 function handleStatsCli(args: string[]): void {
-  const { values } = parseArgs({
-    args,
-    options: {
-      db: { type: "string", default: DEFAULT_DB_FILE },
-      appid: { type: "string", short: "a" },
-      help: { type: "boolean", short: "h", default: false },
-    },
-    allowPositionals: true,
-  });
+  const { values, positionals } = parseCommandArgs(args, sharedOptions);
 
   if (values.help) {
-    printUsage();
+    printUsage("stats");
     return;
   }
 
+  rejectPositionals("stats", positionals);
   const dbPath = resolve(process.cwd(), values.db ?? DEFAULT_DB_FILE);
   const appid = values.appid
     ? parsePositiveInt(values.appid, "Steam App ID")
@@ -841,12 +881,24 @@ async function main(): Promise<void> {
   const argv = Bun.argv.slice(2);
   const firstArg = argv[0];
 
-  if (!firstArg || firstArg === "-h" || firstArg === "--help" || firstArg === "help") {
+  if (firstArg === undefined || firstArg === "-h" || firstArg === "--help") {
     printUsage();
     return;
   }
 
   try {
+    if (firstArg === "help") {
+      const [command, ...extra] = argv.slice(1);
+      if (command !== undefined && !isCommand(command)) {
+        throw new Error(`Unknown command '${command}'.`);
+      }
+      if (extra.length > 0) {
+        throw new Error(`Unexpected argument '${extra[0]}' for 'help'.`);
+      }
+      printUsage(command);
+      return;
+    }
+
     switch (firstArg) {
       case "fetch":
         await handleFetchCli(argv.slice(1));
@@ -861,7 +913,9 @@ async function main(): Promise<void> {
         handleStatsCli(argv.slice(1));
         break;
       default:
-        // Bare `<appid>` or `--appid=...` defaults to fetch
+        if (!/^\d+$/.test(firstArg) && !firstArg.startsWith("-")) {
+          throw new Error(`Unknown command '${firstArg}'. Run 'bun run start --help' for usage.`);
+        }
         await handleFetchCli(argv);
         break;
     }
