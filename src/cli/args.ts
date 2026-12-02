@@ -1,33 +1,32 @@
-import type { Command } from "cac";
 import { EUserReviewsReviewType } from "../enums.ts";
 
 export interface DatabaseOptions {
-  db: string;
-  appid?: string;
+  db: unknown;
+  appid?: unknown;
 }
 
-export function addDatabaseOptions(command: Command, appidDescription: string): Command {
-  return command
-    .option("--db <file>", "SQLite database path", { default: "reviews.sqlite" })
-    .option("-a, --appid <number>", appidDescription);
-}
-
-export function parsePositiveInt(raw: string | undefined, label: string): number {
-  if (!raw || !/^\d+$/.test(raw)) {
-    throw new Error(`A valid numeric ${label} is required.`);
-  }
-  const value = Number(raw);
-  if (!Number.isSafeInteger(value) || value <= 0) {
-    throw new Error(`A valid positive integer ${label} is required.`);
+export function readTextOption(value: unknown, name: string): string {
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new Error(`${name} requires a non-empty text value.`);
   }
   return value;
 }
 
-export function parseNonNegativeInt(raw: string | undefined, label: string): number {
-  if (raw === undefined || !/^\d+$/.test(raw)) {
-    throw new Error(`A valid non-negative integer ${label} is required (got '${raw ?? ""}').`);
+function integerValue(raw: unknown): number {
+  if (typeof raw === "number") return raw;
+  return typeof raw === "string" && /^\d+$/.test(raw) ? Number(raw) : NaN;
+}
+
+export function parseAppId(raw: unknown): number {
+  const value = integerValue(raw);
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    throw new Error("A valid positive integer Steam App ID is required.");
   }
-  const value = Number(raw);
+  return value;
+}
+
+export function parseNonNegativeInt(raw: unknown, label: string): number {
+  const value = integerValue(raw);
   if (!Number.isSafeInteger(value) || value < 0) {
     throw new Error(`A valid non-negative integer ${label} is required (got '${raw}').`);
   }

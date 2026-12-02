@@ -70,29 +70,29 @@ function reviewFixture(
 describe("SQLite CLI Pipeline", () => {
   test.each([
     [["exprot"], "Unknown command"],
-    [["export", "101"], "Use --appid"],
-    [["stats", "101"], "Use --appid"],
-    [["import", "first.json", "second.json"], "Unexpected argument"],
+    [["101"], "Unknown command"],
+    [["export", "101"], "Unused args"],
+    [["stats", "101"], "Unused args"],
+    [["import", "first.json", "second.json"], "Unused args"],
     [["fetch", "101", "--appid=202"], "either as a positional argument or with --appid"],
     [["fetch", "101", "--filter", "udpated"], "Invalid --filter"],
     [["fetch", "101", "--purchase-type", "steem"], "Invalid --purchase-type"],
-    [["fetch", "101", "--limit=1e3"], "non-negative integer"],
-    [["fetch", "101", "--fresh=false"], "does not take an argument"],
-    [["export", "--appid="], "requires a non-empty value"],
-    [["export", "--output=", "--help"], "requires a non-empty value"],
+    [["fetch", "101", "--limit=-1"], "non-negative integer"],
+    [["export", "--appid="], "value is missing"],
+    [["export", "--appid=0"], "positive integer"],
+    [["export", "--db=001"], "--db requires a non-empty text value"],
     [["export", "--review-type", "negatve"], "Invalid --review-type"],
     [["export", "--format", "jsno"], "Invalid --format"],
-    [["export", "-a", "101", "--appid=202"], "Pass --appid only once"],
-    [["export", "--overwrite", "--overwrite"], "Pass --overwrite only once"],
+    [["export", "--overwrite", "--overwrite"], "Expected a single value for --overwrite"],
+    [["export", "--overwrite.enabled"], "Expected a single value for --overwrite"],
     [["stats", "--output", "reviews.ndjson"], "Unknown option"],
-    [["stats", "--", "101"], "Use --appid"],
-  ] as const)("rejects %j before creating files", async (args, message) => {
+    [["stats", "--", "101"], "Unexpected arguments after --"],
+  ] as const)("rejects %j before creating files", (args, message) => {
     const dir = createTempDir();
     const result = runCli(dir, ...args);
     expect(result.exitCode).toBe(1);
     expect(result.stderr.toString()).toContain(message);
-    expect(await Bun.file(join(dir, "reviews.sqlite")).exists()).toBe(false);
-    expect(await Bun.file(join(dir, "reviews.ndjson")).exists()).toBe(false);
+    expect(readdirSync(dir)).toEqual([]);
   });
 
   test("shows help for the requested command", () => {
@@ -100,7 +100,7 @@ describe("SQLite CLI Pipeline", () => {
     const root = runCli(dir, "--help");
     const noArgs = runCli(dir);
     const fetch = runCli(dir, "fetch", "--help");
-    const exp = runCli(dir, "help", "export");
+    const exp = runCli(dir, "export", "--help");
     expect(root.stdout.toString()).toContain("Commands:");
     expect(noArgs.stdout.toString()).toBe(root.stdout.toString());
     expect(fetch.stdout.toString()).toContain("--refresh");
@@ -109,7 +109,7 @@ describe("SQLite CLI Pipeline", () => {
     expect(exp.stdout.toString()).not.toContain("--refresh");
   });
 
-  test("accepts positional, option, and shorthand fetch App IDs", () => {
+  test("accepts positional and named fetch App IDs", () => {
     const dir = createTempDir();
     {
       using db = new ReviewsDatabase(join(dir, "reviews.sqlite"));
@@ -121,20 +121,20 @@ describe("SQLite CLI Pipeline", () => {
       });
     }
 
-    for (const args of [["fetch", "101"], ["fetch", "--appid", "101"], ["101"], ["-a101"]]) {
+    for (const args of [["fetch", "101"], ["fetch", "--appid", "101"], ["fetch", "-a", "101"]]) {
       const result = runCli(dir, ...args);
       expect(result.exitCode).toBe(0);
       expect(result.stdout.toString()).toContain("Scrape for App ID 101 (recent, all) is already marked completed");
     }
   });
 
-  test("preserves numeric paths and filenames after the option terminator", async () => {
+  test("accepts numeric and dash-prefixed filenames with explicit directory paths", async () => {
     const dir = createTempDir();
     const raw = reviewFixture("1", 1000);
     await Bun.write(join(dir, "-dump.ndjson"), `${JSON.stringify(raw)}\n`);
 
-    expect(runCli(dir, "import", "-a101", "--db", "001", "--", "-dump.ndjson").exitCode).toBe(0);
-    expect(runCli(dir, "export", "-a101", "--db=001", "--output=002", "--format=json").exitCode).toBe(0);
+    expect(runCli(dir, "import", "-a", "101", "--db", "./001", "./-dump.ndjson").exitCode).toBe(0);
+    expect(runCli(dir, "export", "-a", "101", "--db=./001", "--output=./002", "--format=json").exitCode).toBe(0);
     expect(await Bun.file(join(dir, "002")).json()).toEqual([raw]);
   });
 

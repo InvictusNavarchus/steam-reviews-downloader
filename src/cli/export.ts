@@ -3,42 +3,40 @@ import { link, mkdtemp, realpath, rename, rm } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import type { CAC } from "cac";
 import {
-  addDatabaseOptions,
   type DatabaseOptions,
+  parseAppId,
   parseNonNegativeInt,
-  parsePositiveInt,
   parseReviewType,
+  readTextOption,
 } from "./args.ts";
 import { openSourceDatabase } from "./source-db.ts";
 
 interface ExportCliOptions extends DatabaseOptions {
-  format?: string;
-  output?: string;
+  format?: unknown;
+  output?: unknown;
   overwrite?: boolean;
-  language: string;
-  reviewType: string;
-  limit: string;
+  language: unknown;
+  reviewType: unknown;
+  limit: unknown;
 }
 
 export function registerExportCommand(cli: CAC): void {
-  const command = cli.command("export", "Export stored reviews to a file");
-  addDatabaseOptions(command, "Filter by Steam App ID (omit to export all apps with per-row App IDs)")
+  cli.command("export", "Export stored reviews to a file")
     .usage("export [options]")
     .option("--format <format>", "Output format: ndjson or json (from output extension, or ndjson)")
     .option("-o, --output <file>", "Output file path (default: ./reviews[-<appid>].<format>)")
     .option("--overwrite", "Replace an existing output file")
     .option("--language <lang>", "Filter by language", { default: "all" })
     .option("--review-type <type>", "Filter sentiment: all, positive, negative", { default: "all" })
-    .option("-l, --limit <number>", "Max reviews to export (0 = unlimited)", { default: "0" })
+    .option("-l, --limit <number>", "Max reviews to export (0 = unlimited)", { default: 0 })
     .action(handleExportCli);
 }
 
 async function handleExportCli(values: ExportCliOptions): Promise<void> {
-  const dbPath = resolve(values.db);
-  const appid = values.appid
-    ? parsePositiveInt(values.appid, "Steam App ID")
-    : undefined;
-  const extension = values.output ? extname(values.output).toLowerCase() : "";
+  const dbPath = resolve(readTextOption(values.db, "--db"));
+  const appid = values.appid === undefined ? undefined : parseAppId(values.appid);
+  const output = values.output === undefined ? undefined : readTextOption(values.output, "--output");
+  const extension = output === undefined ? "" : extname(output).toLowerCase();
   const inferredFormat = extension === ".json" ? "json" : extension === ".ndjson" ? "ndjson" : undefined;
   const format = values.format ?? inferredFormat ?? "ndjson";
   if (format !== "json" && format !== "ndjson") {
@@ -47,12 +45,12 @@ async function handleExportCli(values: ExportCliOptions): Promise<void> {
   if (inferredFormat !== undefined && inferredFormat !== format) {
     throw new Error(`--format ${format} conflicts with the ${extension} output extension.`);
   }
-  const reviewTypeInfo = parseReviewType(values.reviewType);
+  const reviewTypeInfo = parseReviewType(readTextOption(values.reviewType, "--review-type"));
   const limit = parseNonNegativeInt(values.limit, "--limit");
 
   const defaultName =
     appid !== undefined ? `reviews-${appid}.${format}` : `reviews.${format}`;
-  const outputPath = resolve(process.cwd(), values.output ?? defaultName);
+  const outputPath = resolve(output ?? defaultName);
 
   await runExport({
     dbPath,
@@ -60,7 +58,7 @@ async function handleExportCli(values: ExportCliOptions): Promise<void> {
     format,
     overwrite: values.overwrite,
     appid,
-    language: values.language,
+    language: readTextOption(values.language, "--language"),
     reviewType: reviewTypeInfo.name,
     limit,
   });

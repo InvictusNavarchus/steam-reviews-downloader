@@ -5,37 +5,36 @@ import { ReviewsDatabase, type ScrapeQueryKey } from "../db.ts";
 import { EUserReviewsAppReviewsFilter, EUserReviewsPurchaseType } from "../enums.ts";
 import type { QuerySummary } from "../types.ts";
 import {
-  addDatabaseOptions,
   type DatabaseOptions,
+  parseAppId,
   parseNonNegativeInt,
-  parsePositiveInt,
   parseReviewType,
+  readTextOption,
 } from "./args.ts";
 
 interface FetchCliOptions extends DatabaseOptions {
-  limit: string;
-  filter: string;
-  language: string;
-  reviewType: string;
-  purchaseType: string;
-  delay: string;
-  apiKey?: string;
+  limit: unknown;
+  filter: unknown;
+  language: unknown;
+  reviewType: unknown;
+  purchaseType: unknown;
+  delay: unknown;
+  apiKey?: unknown;
   refresh?: boolean;
   fresh?: boolean;
 }
 
 export function registerFetchCommand(cli: CAC): void {
-  const command = cli.command("fetch [appid]", "Fetch or resume reviews");
-  addDatabaseOptions(command, "Steam App ID (can also be passed as a positional argument)")
+  cli.command("fetch [appid]", "Fetch or resume reviews")
     .usage("fetch [appid] [options]")
-    .option("-l, --limit <number>", "Max reviews to fetch this run (0 = unlimited)", { default: "0" })
+    .option("-l, --limit <number>", "Max reviews to fetch this run (0 = unlimited)", { default: 0 })
     .option("-f, --filter <type>", "Sort filter: recent, helpful, updated, funny", { default: "recent" })
     .option("--language <lang>", "Language code (e.g. english, schinese) or 'all'", { default: "all" })
     .option("--review-type <type>", "Review type: all, positive, negative", { default: "all" })
     .option("--purchase-type <type>", "Purchase type: all, steam, non_steam", { default: "all" })
     .option("--refresh", "Pull new or edited reviews (recent or updated only) or resume a pending refresh")
     .option("--fresh", "Restart from page 1 while keeping stored reviews")
-    .option("-d, --delay <ms>", "Delay between requests in ms", { default: String(DEFAULT_DELAY_MS) })
+    .option("-d, --delay <ms>", "Delay between requests in ms", { default: DEFAULT_DELAY_MS })
     .option("-k, --api-key <key>", "Steam API key (defaults to STEAM_API_KEY)")
     .example("bun run start fetch 3263320")
     .example("bun run start fetch --appid 3263320 --refresh")
@@ -46,15 +45,17 @@ async function handleFetchCli(positionalAppid: string | undefined, values: Fetch
   if (values.appid !== undefined && positionalAppid !== undefined) {
     throw new Error("Pass the Steam App ID either as a positional argument or with --appid.");
   }
-  const appid = parsePositiveInt(values.appid ?? positionalAppid, "Steam App ID");
+  const appid = parseAppId(values.appid ?? positionalAppid);
   const limit = parseNonNegativeInt(values.limit, "--limit");
   const delayMs = parseNonNegativeInt(values.delay, "--delay");
-  const dbPath = resolve(values.db);
-  const filterInfo = parseFilter(values.filter);
-  const reviewTypeInfo = parseReviewType(values.reviewType);
-  const purchaseTypeInfo = parsePurchaseType(values.purchaseType);
-  const languages = [values.language];
-  const apiKey = values.apiKey ?? process.env.STEAM_API_KEY;
+  const dbPath = resolve(readTextOption(values.db, "--db"));
+  const filterInfo = parseFilter(readTextOption(values.filter, "--filter"));
+  const reviewTypeInfo = parseReviewType(readTextOption(values.reviewType, "--review-type"));
+  const purchaseTypeInfo = parsePurchaseType(readTextOption(values.purchaseType, "--purchase-type"));
+  const languages = [readTextOption(values.language, "--language")];
+  const apiKey = values.apiKey === undefined
+    ? process.env.STEAM_API_KEY
+    : readTextOption(values.apiKey, "--api-key");
 
   const controller = new AbortController();
   let sigCount = 0;

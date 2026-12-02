@@ -3,16 +3,12 @@ import type { CAC } from "cac";
 import { parseReviewRecord } from "../client.ts";
 import { inferAppIdFromPath, ReviewsDatabase } from "../db.ts";
 import type { ReviewRecord } from "../types.ts";
-import { addDatabaseOptions, type DatabaseOptions, parsePositiveInt } from "./args.ts";
+import { type DatabaseOptions, parseAppId, readTextOption } from "./args.ts";
 
 const IMPORT_BATCH_SIZE = 1000;
 
 export function registerImportCommand(cli: CAC): void {
-  const command = cli.command("import <file>", "Import a JSON or NDJSON review dump");
-  addDatabaseOptions(
-    command,
-    "App ID for rows without one. Must match embedded IDs. Defaults to the ID in reviews-<appid>.<ext>.",
-  )
+  cli.command("import <file>", "Import a JSON or NDJSON review dump")
     .usage("import <file> [options]")
     .action(handleImportCli);
 }
@@ -23,11 +19,9 @@ async function handleImportCli(rawFile: string, values: DatabaseOptions): Promis
   }
 
   const inputPath = resolve(process.cwd(), rawFile);
-  const appid = values.appid
-    ? parsePositiveInt(values.appid, "Steam App ID")
-    : undefined;
+  const appid = values.appid === undefined ? undefined : parseAppId(values.appid);
 
-  const dbPath = resolve(values.db);
+  const dbPath = resolve(readTextOption(values.db, "--db"));
   await runImport({ dbPath, inputPath, appid });
 }
 

@@ -1,20 +1,17 @@
 import { resolve } from "node:path";
 import type { CAC } from "cac";
-import { addDatabaseOptions, type DatabaseOptions, parsePositiveInt } from "./args.ts";
+import { type DatabaseOptions, parseAppId, readTextOption } from "./args.ts";
 import { openSourceDatabase } from "./source-db.ts";
 
 export function registerStatsCommand(cli: CAC): void {
-  const command = cli.command("stats", "Show stored review counts and fetch progress");
-  addDatabaseOptions(command, "Filter by Steam App ID")
+  cli.command("stats", "Show stored review counts and fetch progress")
     .usage("stats [options]")
     .action(handleStatsCli);
 }
 
 function handleStatsCli(values: DatabaseOptions): void {
-  const dbPath = resolve(values.db);
-  const appid = values.appid
-    ? parsePositiveInt(values.appid, "Steam App ID")
-    : undefined;
+  const dbPath = resolve(readTextOption(values.db, "--db"));
+  const appid = values.appid === undefined ? undefined : parseAppId(values.appid);
 
   runStats({ dbPath, appid });
 }
