@@ -1,32 +1,17 @@
 import { resolve } from "node:path";
-import {
-  DEFAULT_DB_FILE,
-  parseCommandArgs,
-  parsePositiveInt,
-  printCommandHelp,
-  rejectPositionals,
-  sharedOptions,
-} from "./args.ts";
+import type { CAC } from "cac";
+import { addDatabaseOptions, type DatabaseOptions, parsePositiveInt } from "./args.ts";
 import { openSourceDatabase } from "./source-db.ts";
 
-export const statsHelp = `Usage: bun run start stats [options]
+export function registerStatsCommand(cli: CAC): void {
+  const command = cli.command("stats", "Show stored review counts and fetch progress");
+  addDatabaseOptions(command, "Filter by Steam App ID")
+    .usage("stats [options]")
+    .action(handleStatsCli);
+}
 
-Show stored review counts and fetch progress.
-
-Options:
-      --db <file>               SQLite database path (default: ./reviews.sqlite)
-  -a, --appid <number>          Optional Steam App ID filter`;
-
-export function handleStatsCli(args: string[]): void {
-  const { values, positionals } = parseCommandArgs(args, sharedOptions);
-
-  if (values.help) {
-    printCommandHelp(statsHelp);
-    return;
-  }
-
-  rejectPositionals("stats", positionals);
-  const dbPath = resolve(process.cwd(), values.db ?? DEFAULT_DB_FILE);
+function handleStatsCli(values: DatabaseOptions): void {
+  const dbPath = resolve(values.db);
   const appid = values.appid
     ? parsePositiveInt(values.appid, "Steam App ID")
     : undefined;

@@ -1,38 +1,23 @@
 import { resolve } from "node:path";
+import type { CAC } from "cac";
 import { parseReviewRecord } from "../client.ts";
 import { inferAppIdFromPath, ReviewsDatabase } from "../db.ts";
 import type { ReviewRecord } from "../types.ts";
-import {
-  DEFAULT_DB_FILE,
-  parseCommandArgs,
-  parsePositiveInt,
-  printCommandHelp,
-  rejectPositionals,
-  sharedOptions,
-} from "./args.ts";
+import { addDatabaseOptions, type DatabaseOptions, parsePositiveInt } from "./args.ts";
 
 const IMPORT_BATCH_SIZE = 1000;
 
-export const importHelp = `Usage: bun run start import <file> [options]
+export function registerImportCommand(cli: CAC): void {
+  const command = cli.command("import <file>", "Import a JSON or NDJSON review dump");
+  addDatabaseOptions(
+    command,
+    "App ID for rows without one. Must match embedded IDs. Defaults to the ID in reviews-<appid>.<ext>.",
+  )
+    .usage("import <file> [options]")
+    .action(handleImportCli);
+}
 
-Import a JSON array or NDJSON dump into SQLite.
-
-Options:
-      --db <file>               SQLite database path (default: ./reviews.sqlite)
-  -a, --appid <number>          App ID for rows without one. Must match embedded App IDs.
-
-When --appid is omitted, rows without an App ID use a reviews-<appid>.<ext> filename.`;
-
-export async function handleImportCli(args: string[]): Promise<void> {
-  const { values, positionals } = parseCommandArgs(args, sharedOptions);
-
-  if (values.help) {
-    printCommandHelp(importHelp);
-    return;
-  }
-
-  rejectPositionals("import", positionals.slice(1));
-  const rawFile = positionals[0];
+async function handleImportCli(rawFile: string, values: DatabaseOptions): Promise<void> {
   if (!rawFile) {
     throw new Error("Input file path is required for 'import'.");
   }
@@ -42,7 +27,7 @@ export async function handleImportCli(args: string[]): Promise<void> {
     ? parsePositiveInt(values.appid, "Steam App ID")
     : undefined;
 
-  const dbPath = resolve(process.cwd(), values.db ?? DEFAULT_DB_FILE);
+  const dbPath = resolve(values.db);
   await runImport({ dbPath, inputPath, appid });
 }
 

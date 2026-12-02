@@ -1,77 +1,71 @@
-import { printCommandHelp } from "./cli/args.ts";
-import { exportHelp, handleExportCli } from "./cli/export.ts";
-import { fetchHelp, handleFetchCli } from "./cli/fetch.ts";
-import { handleImportCli, importHelp } from "./cli/import.ts";
-import { handleStatsCli, statsHelp } from "./cli/stats.ts";
-
-const commands = {
-  fetch: { help: fetchHelp, run: handleFetchCli },
-  export: { help: exportHelp, run: handleExportCli },
-  import: { help: importHelp, run: handleImportCli },
-  stats: { help: statsHelp, run: handleStatsCli },
-};
-
-function isCommand(arg: string): arg is keyof typeof commands {
-  return Object.hasOwn(commands, arg);
-}
-
-function printUsage(): void {
-  console.log(`Steam Reviews Downloader
-
-Usage: bun run start <command> [options]
-       bun run start <appid> [options]
-
-Commands:
-  fetch <appid>  Fetch or resume reviews
-  export         Export stored reviews
-  import <file>  Import a review dump
-  stats          Show stored reviews and fetch progress
-
-Run 'bun run start <command> --help' for command options.`);
-}
+import { cac } from "cac";
+import { normalizeCacArgs, restoreCacValues } from "./cli/cac-compat.ts";
+import { registerExportCommand } from "./cli/export.ts";
+import { registerFetchCommand } from "./cli/fetch.ts";
+import { registerImportCommand } from "./cli/import.ts";
+import { registerStatsCommand } from "./cli/stats.ts";
 
 async function main(): Promise<void> {
-  const argv = Bun.argv.slice(2);
-  const [firstArg, ...args] = argv;
+  const cli = cac("bun run start")
+    .usage("<command> [options]\n  $ bun run start <appid> [options]")
+    .option("-h, --help", "Show this help");
 
-  if (firstArg === undefined || firstArg === "-h" || firstArg === "--help") {
-    printUsage();
+  registerFetchCommand(cli);
+  registerExportCommand(cli);
+  registerImportCommand(cli);
+  registerStatsCommand(cli);
+  cli.command("help [command]", "Show help for a command").action((name?: string) => {
+    if (name === undefined) {
+      cli.globalCommand.outputHelp();
+      return;
+    }
+    const command = cli.commands.find((candidate) => candidate.isMatched(name));
+    if (!command) throw new Error(`Unknown command '${name}'.`);
+    command.outputHelp();
+  });
+
+  const firstArg = Bun.argv[2];
+  if (firstArg === undefined || firstArg === "--help" || firstArg === "-h") {
+    cli.outputHelp();
     return;
   }
 
+  // Legacy fetch syntax accepts an App ID or options directly after `start`.
+  const shorthand = /^\d+$/.test(firstArg) || firstArg.startsWith("-");
+  const commandName = shorthand ? "fetch" : firstArg;
+  const commandArgs = Bun.argv.slice(shorthand ? 2 : 3);
+
   try {
-    if (firstArg === "help") {
-      const [command, ...extra] = args;
-      if (command !== undefined && !isCommand(command)) {
-        throw new Error(`Unknown command '${command}'.`);
-      }
-      if (extra.length > 0) {
-        throw new Error(`Unexpected argument '${extra[0]}' for 'help'.`);
-      }
-      if (command === undefined) {
-        printUsage();
-      } else {
-        printCommandHelp(commands[command].help);
-      }
-      return;
+    cli.parse(
+      [...Bun.argv.slice(0, 2), commandName, ...normalizeCacArgs(cli, commandArgs)],
+      { run: false },
+    );
+    if (cli.matchedCommand === undefined) {
+      throw new Error(`Unknown command '${commandName}'. Run 'bun run start --help' for usage.`);
     }
 
-    if (isCommand(firstArg)) {
-      await commands[firstArg].run(args);
+    restoreCacValues(cli);
+    // Help still checks options, but it can be shown without required positional arguments.
+    if (cli.options.help) {
+      cli.matchedCommand.checkUnknownOptions();
+      cli.matchedCommand.checkOptionValue();
+      cli.outputHelp();
       return;
     }
-
-    if (!/^\d+$/.test(firstArg) && !firstArg.startsWith("-")) {
-      throw new Error(`Unknown command '${firstArg}'. Run 'bun run start --help' for usage.`);
-    }
-    await handleFetchCli(argv);
+    await cli.runMatchedCommand();
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    let message = error instanceof Error ? error.message : String(error);
+    if (error instanceof Error && error.name === "CACError" && message.startsWith("Unused args: ")) {
+      const hint = commandName === "export" || commandName === "stats"
+        ? " Use --appid <number> to select an app."
+        : "";
+      message = `Unexpected argument for '${commandName}': ${message.slice("Unused args: ".length)}.${hint}`;
+    }
     console.error(`Error: ${message}`);
-    process.exit(1);
+    process.exitCode = 1;
   }
 }
 
 if (import.meta.main) {
-  main();
+  await main();
 }

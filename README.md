@@ -15,6 +15,8 @@ bun run start export --appid 3263320 --output sample.json
 
 The default database is `./reviews.sqlite`. Use `--db <path>` on any command to select another database. `fetch` and `import` can create it. `fetch` starts with the newest reviews, includes all languages, and runs without a review limit by default.
 
+You can also fetch with `bun run start 3263320` or `bun run start fetch --appid 3263320`.
+
 ## Resume or refresh a download
 
 Run `fetch` again with the same App ID, database, and filters to resume from the last saved page. After a fetch completes, use `--refresh` to check for new reviews or add `--filter updated` to include edited reviews.
@@ -44,6 +46,7 @@ For direct SQLite queries, use `reviews` for review fields and original JSON, `r
 ```bash
 bun run start --help
 bun run start export --help
+bun run start help export
 bun test
 bun run typecheck
 ```

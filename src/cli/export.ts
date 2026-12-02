@@ -1,50 +1,40 @@
 import { lstatSync } from "node:fs";
 import { link, mkdtemp, realpath, rename, rm } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
+import type { CAC } from "cac";
 import {
-  DEFAULT_DB_FILE,
-  parseCommandArgs,
+  addDatabaseOptions,
+  type DatabaseOptions,
   parseNonNegativeInt,
   parsePositiveInt,
   parseReviewType,
-  printCommandHelp,
-  rejectPositionals,
-  sharedOptions,
 } from "./args.ts";
 import { openSourceDatabase } from "./source-db.ts";
 
-export const exportHelp = `Usage: bun run start export [options]
+interface ExportCliOptions extends DatabaseOptions {
+  format?: string;
+  output?: string;
+  overwrite?: boolean;
+  language: string;
+  reviewType: string;
+  limit: string;
+}
 
-Export stored reviews to a file.
+export function registerExportCommand(cli: CAC): void {
+  const command = cli.command("export", "Export stored reviews to a file");
+  addDatabaseOptions(command, "Filter by Steam App ID (omit to export all apps with per-row App IDs)")
+    .usage("export [options]")
+    .option("--format <format>", "Output format: ndjson or json (from output extension, or ndjson)")
+    .option("-o, --output <file>", "Output file path (default: ./reviews[-<appid>].<format>)")
+    .option("--overwrite", "Replace an existing output file")
+    .option("--language <lang>", "Filter by language", { default: "all" })
+    .option("--review-type <type>", "Filter sentiment: all, positive, negative", { default: "all" })
+    .option("-l, --limit <number>", "Max reviews to export (0 = unlimited)", { default: "0" })
+    .action(handleExportCli);
+}
 
-Options:
-      --db <file>               SQLite database path (default: ./reviews.sqlite)
-  -a, --appid <number>          Filter by Steam App ID (omit to export all apps with per-row appid)
-      --format <format>         Output format: ndjson or json (from output extension, or ndjson)
-  -o, --output <file>           Output file path (default: ./reviews[-<appid>].<format>)
-      --overwrite               Replace an existing output file
-      --language <lang>         Filter by language (default: all)
-      --review-type <type>      Filter sentiment: all, positive, negative (default: all)
-  -l, --limit <number>          Max reviews to export (default: 0 = unlimited)`;
-
-export async function handleExportCli(args: string[]): Promise<void> {
-  const { values, positionals } = parseCommandArgs(args, {
-    ...sharedOptions,
-    format: { type: "string" },
-    output: { type: "string", short: "o" },
-    overwrite: { type: "boolean" },
-    language: { type: "string", default: "all" },
-    "review-type": { type: "string", default: "all" },
-    limit: { type: "string", short: "l", default: "0" },
-  });
-
-  if (values.help) {
-    printCommandHelp(exportHelp);
-    return;
-  }
-
-  rejectPositionals("export", positionals);
-  const dbPath = resolve(process.cwd(), values.db ?? DEFAULT_DB_FILE);
+async function handleExportCli(values: ExportCliOptions): Promise<void> {
+  const dbPath = resolve(values.db);
   const appid = values.appid
     ? parsePositiveInt(values.appid, "Steam App ID")
     : undefined;
@@ -57,7 +47,7 @@ export async function handleExportCli(args: string[]): Promise<void> {
   if (inferredFormat !== undefined && inferredFormat !== format) {
     throw new Error(`--format ${format} conflicts with the ${extension} output extension.`);
   }
-  const reviewTypeInfo = parseReviewType(values["review-type"]);
+  const reviewTypeInfo = parseReviewType(values.reviewType);
   const limit = parseNonNegativeInt(values.limit, "--limit");
 
   const defaultName =

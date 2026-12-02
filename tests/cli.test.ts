@@ -76,10 +76,16 @@ describe("SQLite CLI Pipeline", () => {
     [["fetch", "101", "--appid=202"], "either as a positional argument or with --appid"],
     [["fetch", "101", "--filter", "udpated"], "Invalid --filter"],
     [["fetch", "101", "--purchase-type", "steem"], "Invalid --purchase-type"],
+    [["fetch", "101", "--limit=1e3"], "non-negative integer"],
+    [["fetch", "101", "--fresh=false"], "does not take an argument"],
     [["export", "--appid="], "requires a non-empty value"],
+    [["export", "--output=", "--help"], "requires a non-empty value"],
     [["export", "--review-type", "negatve"], "Invalid --review-type"],
     [["export", "--format", "jsno"], "Invalid --format"],
     [["export", "-a", "101", "--appid=202"], "Pass --appid only once"],
+    [["export", "--overwrite", "--overwrite"], "Pass --overwrite only once"],
+    [["stats", "--output", "reviews.ndjson"], "Unknown option"],
+    [["stats", "--", "101"], "Use --appid"],
   ] as const)("rejects %j before creating files", async (args, message) => {
     const dir = createTempDir();
     const result = runCli(dir, ...args);
@@ -92,13 +98,44 @@ describe("SQLite CLI Pipeline", () => {
   test("shows help for the requested command", () => {
     const dir = createTempDir();
     const root = runCli(dir, "--help");
+    const noArgs = runCli(dir);
     const fetch = runCli(dir, "fetch", "--help");
     const exp = runCli(dir, "help", "export");
     expect(root.stdout.toString()).toContain("Commands:");
+    expect(noArgs.stdout.toString()).toBe(root.stdout.toString());
     expect(fetch.stdout.toString()).toContain("--refresh");
     expect(exp.exitCode).toBe(0);
     expect(exp.stdout.toString()).toContain("--format");
     expect(exp.stdout.toString()).not.toContain("--refresh");
+  });
+
+  test("accepts positional, option, and shorthand fetch App IDs", () => {
+    const dir = createTempDir();
+    {
+      using db = new ReviewsDatabase(join(dir, "reviews.sqlite"));
+      db.markScrapeCompleted(101, {
+        filter: "recent",
+        languages: ["all"],
+        reviewType: "all",
+        purchaseType: "all",
+      });
+    }
+
+    for (const args of [["fetch", "101"], ["fetch", "--appid", "101"], ["101"], ["-a101"]]) {
+      const result = runCli(dir, ...args);
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout.toString()).toContain("Scrape for App ID 101 (recent, all) is already marked completed");
+    }
+  });
+
+  test("preserves numeric paths and filenames after the option terminator", async () => {
+    const dir = createTempDir();
+    const raw = reviewFixture("1", 1000);
+    await Bun.write(join(dir, "-dump.ndjson"), `${JSON.stringify(raw)}\n`);
+
+    expect(runCli(dir, "import", "-a101", "--db", "001", "--", "-dump.ndjson").exitCode).toBe(0);
+    expect(runCli(dir, "export", "-a101", "--db=001", "--output=002", "--format=json").exitCode).toBe(0);
+    expect(await Bun.file(join(dir, "002")).json()).toEqual([raw]);
   });
 
   test("uses embedded App IDs before the filename and rejects conflicting explicit IDs", async () => {

@@ -1,72 +1,60 @@
 import { resolve } from "node:path";
+import type { CAC } from "cac";
 import { DEFAULT_DELAY_MS, SteamReviewsClient } from "../client.ts";
 import { ReviewsDatabase, type ScrapeQueryKey } from "../db.ts";
 import { EUserReviewsAppReviewsFilter, EUserReviewsPurchaseType } from "../enums.ts";
 import type { QuerySummary } from "../types.ts";
 import {
-  DEFAULT_DB_FILE,
-  parseCommandArgs,
+  addDatabaseOptions,
+  type DatabaseOptions,
   parseNonNegativeInt,
   parsePositiveInt,
   parseReviewType,
-  printCommandHelp,
-  rejectPositionals,
-  sharedOptions,
 } from "./args.ts";
 
-export const fetchHelp = `Usage: bun run start fetch <appid> [options]
-       bun run start fetch --appid <appid> [options]
-       bun run start <appid> [options]
+interface FetchCliOptions extends DatabaseOptions {
+  limit: string;
+  filter: string;
+  language: string;
+  reviewType: string;
+  purchaseType: string;
+  delay: string;
+  apiKey?: string;
+  refresh?: boolean;
+  fresh?: boolean;
+}
 
-Fetch reviews into SQLite. Re-run the same query to resume an incomplete fetch.
-Use --refresh after a completed fetch to check for new or edited reviews.
-Use --fresh to restart at page 1 while keeping stored reviews.
+export function registerFetchCommand(cli: CAC): void {
+  const command = cli.command("fetch [appid]", "Fetch or resume reviews");
+  addDatabaseOptions(command, "Steam App ID (can also be passed as a positional argument)")
+    .usage("fetch [appid] [options]")
+    .option("-l, --limit <number>", "Max reviews to fetch this run (0 = unlimited)", { default: "0" })
+    .option("-f, --filter <type>", "Sort filter: recent, helpful, updated, funny", { default: "recent" })
+    .option("--language <lang>", "Language code (e.g. english, schinese) or 'all'", { default: "all" })
+    .option("--review-type <type>", "Review type: all, positive, negative", { default: "all" })
+    .option("--purchase-type <type>", "Purchase type: all, steam, non_steam", { default: "all" })
+    .option("--refresh", "Pull new or edited reviews (recent or updated only) or resume a pending refresh")
+    .option("--fresh", "Restart from page 1 while keeping stored reviews")
+    .option("-d, --delay <ms>", "Delay between requests in ms", { default: String(DEFAULT_DELAY_MS) })
+    .option("-k, --api-key <key>", "Steam API key (defaults to STEAM_API_KEY)")
+    .example("bun run start fetch 3263320")
+    .example("bun run start fetch --appid 3263320 --refresh")
+    .action(handleFetchCli);
+}
 
-Options:
-  -a, --appid <number>          Steam App ID (e.g. 3263320)
-      --db <file>               SQLite database path (default: ./reviews.sqlite)
-  -l, --limit <number>          Max reviews to fetch this run (default: 0 = unlimited)
-  -f, --filter <type>           Sort filter: recent, helpful, updated, funny (default: recent)
-      --language <lang>         Language code (e.g. english, schinese) or 'all' (default: all)
-      --review-type <type>      Review type: all, positive, negative (default: all)
-      --purchase-type <type>    Purchase type: all, steam, non_steam (default: all)
-      --refresh                 Pull newest/edited reviews (recent/updated only); resumes a pending refresh
-      --fresh                   Reset saved resume cursor and restart from page 1
-  -d, --delay <ms>              Delay between batch requests in ms (default: ${DEFAULT_DELAY_MS})
-  -k, --api-key <key>           Optional Steam API key (defaults to STEAM_API_KEY env)`;
-
-export async function handleFetchCli(args: string[]): Promise<void> {
-  const { values, positionals } = parseCommandArgs(args, {
-    ...sharedOptions,
-    limit: { type: "string", short: "l", default: "0" },
-    filter: { type: "string", short: "f", default: "recent" },
-    language: { type: "string", default: "all" },
-    "review-type": { type: "string", default: "all" },
-    "purchase-type": { type: "string", default: "all" },
-    delay: { type: "string", short: "d", default: String(DEFAULT_DELAY_MS) },
-    "api-key": { type: "string", short: "k" },
-    refresh: { type: "boolean", default: false },
-    fresh: { type: "boolean", default: false },
-  });
-
-  if (values.help) {
-    printCommandHelp(fetchHelp);
-    return;
-  }
-
-  rejectPositionals("fetch", positionals.slice(1));
-  if (values.appid !== undefined && positionals.length > 0) {
+async function handleFetchCli(positionalAppid: string | undefined, values: FetchCliOptions): Promise<void> {
+  if (values.appid !== undefined && positionalAppid !== undefined) {
     throw new Error("Pass the Steam App ID either as a positional argument or with --appid.");
   }
-  const appid = parsePositiveInt(values.appid ?? positionals[0], "Steam App ID");
+  const appid = parsePositiveInt(values.appid ?? positionalAppid, "Steam App ID");
   const limit = parseNonNegativeInt(values.limit, "--limit");
   const delayMs = parseNonNegativeInt(values.delay, "--delay");
-  const dbPath = resolve(process.cwd(), values.db ?? DEFAULT_DB_FILE);
+  const dbPath = resolve(values.db);
   const filterInfo = parseFilter(values.filter);
-  const reviewTypeInfo = parseReviewType(values["review-type"]);
-  const purchaseTypeInfo = parsePurchaseType(values["purchase-type"]);
-  const languages = values.language ? [values.language] : ["all"];
-  const apiKey = values["api-key"] ?? process.env.STEAM_API_KEY;
+  const reviewTypeInfo = parseReviewType(values.reviewType);
+  const purchaseTypeInfo = parsePurchaseType(values.purchaseType);
+  const languages = [values.language];
+  const apiKey = values.apiKey ?? process.env.STEAM_API_KEY;
 
   const controller = new AbortController();
   let sigCount = 0;
