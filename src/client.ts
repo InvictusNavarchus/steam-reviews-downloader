@@ -110,6 +110,8 @@ function buildRequestPayload(params: GetAppReviewsParams): Record<string, unknow
   return payload;
 }
 
+export const DEFAULT_DELAY_MS = 750;
+
 export class SteamReviewsClient {
   private readonly http: KyInstance;
 
@@ -118,9 +120,12 @@ export class SteamReviewsClient {
       baseUrl: "https://api.steampowered.com/",
       timeout: 15_000,
       retry: {
-        limit: 4,
+        limit: 5,
         statusCodes: [408, 413, 429, 500, 502, 503, 504],
-        backoffLimit: 8_000,
+        delay: (attemptCount) => 2_000 * 2 ** (attemptCount - 1),
+        backoffLimit: 30_000,
+        jitter: true,
+        retryOnTimeout: true,
       },
       hooks: {
         beforeRequest: [
@@ -240,7 +245,7 @@ export class SteamReviewsClient {
     options: ScrapeReviewsOptions
   ): AsyncGenerator<ReviewPage, void, unknown> {
     const limit = options.limit && options.limit > 0 ? options.limit : Infinity;
-    const delayMs = options.delayMs ?? 300;
+    const delayMs = options.delayMs ?? DEFAULT_DELAY_MS;
     let cursor = options.initialCursor ?? "*";
     let pageNumber = 0;
     let totalYielded = 0;

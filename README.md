@@ -103,7 +103,7 @@ bun run src/index.ts stats --appid 3263320
 | `--purchase-type` | | `all` | Purchase source: `all`, `steam`, `non_steam` |
 | `--refresh` | | `false` | Pull only newest/edited reviews (`recent` / `updated` only) |
 | `--fresh` | | `false` | Reset saved cursor and restart from page 1 |
-| `--delay` | `-d` | `300` | Delay between consecutive page requests in ms |
+| `--delay` | `-d` | `750` | Delay between consecutive page requests in ms |
 | `--api-key` | `-k` | `STEAM_API_KEY` env | Optional Steamworks Web API key |
 
 #### `export`

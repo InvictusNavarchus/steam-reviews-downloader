@@ -215,7 +215,7 @@ export interface ScrapeReviewsOptions extends Omit<GetAppReviewsParams, "cursor"
 
   /**
    * Polite delay (in ms) between consecutive requests.
-   * Defaults to 300ms.
+   * Defaults to 750ms.
    */
   delayMs?: number;
 

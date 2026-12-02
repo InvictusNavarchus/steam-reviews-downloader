@@ -1,7 +1,7 @@
 import { parseArgs } from "util";
 import { resolve } from "path";
 import type { FileSink } from "bun";
-import { parseReviewRecord, SteamReviewsClient } from "./client.ts";
+import { DEFAULT_DELAY_MS, parseReviewRecord, SteamReviewsClient } from "./client.ts";
 import {
   inferAppIdFromPath,
   ReviewsDatabase,
@@ -38,7 +38,7 @@ Fetch Options:
       --purchase-type <type>    Purchase type: all, steam, non_steam (default: all)
       --refresh                 Pull only newest/edited reviews from page 1 (recent/updated only)
       --fresh                   Reset saved resume cursor and restart from page 1
-  -d, --delay <ms>              Delay between batch requests in ms (default: 300)
+  -d, --delay <ms>              Delay between batch requests in ms (default: ${DEFAULT_DELAY_MS})
   -k, --api-key <key>           Optional Steam API key (defaults to STEAM_API_KEY env)
 
 Export Options:
@@ -676,7 +676,7 @@ async function handleFetchCli(args: string[]): Promise<void> {
       language: { type: "string", default: "all" },
       "review-type": { type: "string", default: "all" },
       "purchase-type": { type: "string", default: "all" },
-      delay: { type: "string", short: "d", default: "300" },
+      delay: { type: "string", short: "d", default: String(DEFAULT_DELAY_MS) },
       "api-key": { type: "string", short: "k" },
       refresh: { type: "boolean", default: false },
       fresh: { type: "boolean", default: false },
