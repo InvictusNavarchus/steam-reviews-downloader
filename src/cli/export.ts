@@ -21,8 +21,8 @@ interface ExportCliOptions extends DatabaseOptions {
 }
 
 export function registerExportCommand(cli: CAC): void {
-  cli.command("export", "Export stored reviews to a file")
-    .usage("export [options]")
+  cli.command("export [appid]", "Export stored reviews to a file")
+    .usage("export [appid] [options]")
     .option("--format <format>", "Output format: ndjson or json (from output extension, or ndjson)")
     .option("-o, --output <file>", "Output file path (default: ./reviews[-<appid>].<format>)")
     .option("--overwrite", "Replace an existing output file")
@@ -32,9 +32,16 @@ export function registerExportCommand(cli: CAC): void {
     .action(handleExportCli);
 }
 
-async function handleExportCli(values: ExportCliOptions): Promise<void> {
+async function handleExportCli(
+  positionalAppid: string | number | undefined,
+  values: ExportCliOptions
+): Promise<void> {
+  if (values.appid !== undefined && positionalAppid !== undefined) {
+    throw new Error("Pass the Steam App ID either as a positional argument or with --appid.");
+  }
+  const rawAppid = values.appid ?? positionalAppid;
+  const appid = rawAppid === undefined ? undefined : parseAppId(rawAppid);
   const dbPath = resolve(readTextOption(values.db, "--db"));
-  const appid = values.appid === undefined ? undefined : parseAppId(values.appid);
   const output = values.output === undefined ? undefined : readTextOption(values.output, "--output");
   const extension = output === undefined ? "" : extname(output).toLowerCase();
   const inferredFormat = extension === ".json" ? "json" : extension === ".ndjson" ? "ndjson" : undefined;

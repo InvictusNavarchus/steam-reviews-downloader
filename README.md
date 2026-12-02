@@ -10,12 +10,12 @@ With Bun installed, run these commands from the repository root. Replace `326332
 bun install
 bun run start fetch 3263320 --limit 100
 bun run start stats --appid 3263320
-bun run start export --appid 3263320 --output sample.json
+bun run start export 3263320 --output sample.json
 ```
 
 The default database is `./reviews.sqlite`. Use `--db <path>` on any command to select another database. `fetch` and `import` can create it. `fetch` starts with the newest reviews, includes all languages, and runs without a review limit by default.
 
-You can also fetch with `bun run start fetch --appid 3263320`.
+Both `fetch` and `export` also accept `--appid 3263320` or `-a 3263320`.
 
 ## Resume or refresh a download
 
@@ -31,13 +31,14 @@ Use `--fresh` to restart from page one while keeping stored reviews.
 ## Import and export
 
 ```bash
-bun run start export --appid 3263320 --language english --review-type negative
+bun run start export 3263320 --language english --review-type negative
 bun run start import reviews-3263320.ndjson
 bun run start import custom-dump.json --appid 3263320
 ```
 
 - Export defaults to NDJSON. Use `--output sample.json` for a JSON array and `--overwrite` to replace an existing file.
-- Omit `--appid` on export to include all apps, with each review carrying its App ID. On import, rows without an App ID use `--appid` or a filename like `reviews-3263320.ndjson`. If you pass `--appid`, it must agree with any embedded IDs.
+- Run `bun run start export` without an App ID to include all apps, with each review carrying its App ID.
+- On import, rows without an App ID use `--appid` or a filename like `reviews-3263320.ndjson`. If you pass `--appid`, it must agree with any embedded IDs.
 - For a filename made entirely of digits or starting with a dash, include its directory, for example `./001` or `./-dump.ndjson`.
 
 For direct SQLite queries, use `reviews` for review fields and original JSON, `reviews_fts` for text search, and `scrape_state` for saved progress.

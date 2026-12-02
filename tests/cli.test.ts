@@ -71,13 +71,15 @@ describe("SQLite CLI Pipeline", () => {
   test.each([
     [["exprot"], "Unknown command"],
     [["101"], "Unknown command"],
-    [["export", "101"], "Unused args"],
+    [["export", "101", "202"], "Unused args"],
     [["stats", "101"], "Unused args"],
     [["import", "first.json", "second.json"], "Unused args"],
     [["fetch", "101", "--appid=202"], "either as a positional argument or with --appid"],
     [["fetch", "101", "--filter", "udpated"], "Invalid --filter"],
     [["fetch", "101", "--purchase-type", "steem"], "Invalid --purchase-type"],
     [["fetch", "101", "--limit=-1"], "non-negative integer"],
+    [["export", "101", "--appid=202"], "either as a positional argument or with --appid"],
+    [["export", "0"], "positive integer"],
     [["export", "--appid="], "value is missing"],
     [["export", "--appid=0"], "positive integer"],
     [["export", "--db=001"], "--db requires a non-empty text value"],
@@ -105,6 +107,7 @@ describe("SQLite CLI Pipeline", () => {
     expect(noArgs.stdout.toString()).toBe(root.stdout.toString());
     expect(fetch.stdout.toString()).toContain("--refresh");
     expect(exp.exitCode).toBe(0);
+    expect(exp.stdout.toString()).toContain("export [appid] [options]");
     expect(exp.stdout.toString()).toContain("--format");
     expect(exp.stdout.toString()).not.toContain("--refresh");
   });
@@ -136,6 +139,26 @@ describe("SQLite CLI Pipeline", () => {
     expect(runCli(dir, "import", "-a", "101", "--db", "./001", "./-dump.ndjson").exitCode).toBe(0);
     expect(runCli(dir, "export", "-a", "101", "--db=./001", "--output=./002", "--format=json").exitCode).toBe(0);
     expect(await Bun.file(join(dir, "002")).json()).toEqual([raw]);
+  });
+
+  test("exports one app with a positional App ID and all apps without an ID", async () => {
+    const dir = createTempDir();
+    const firstReview = reviewFixture("1", 1000);
+    const secondReview = reviewFixture("2", 2000);
+    {
+      using db = new ReviewsDatabase(join(dir, "reviews.sqlite"));
+      db.upsertBatch(101, [{ recommendationid: "1", raw: firstReview }]);
+      db.upsertBatch(202, [{ recommendationid: "2", raw: secondReview }]);
+    }
+
+    expect(runCli(dir, "export", "101", "--format=json").exitCode).toBe(0);
+    expect(await Bun.file(join(dir, "reviews-101.json")).json()).toEqual([firstReview]);
+
+    expect(runCli(dir, "export", "--format=json").exitCode).toBe(0);
+    expect(await Bun.file(join(dir, "reviews.json")).json()).toEqual([
+      { ...firstReview, appid: 101 },
+      { ...secondReview, appid: 202 },
+    ]);
   });
 
   test("uses embedded App IDs before the filename and rejects conflicting explicit IDs", async () => {
