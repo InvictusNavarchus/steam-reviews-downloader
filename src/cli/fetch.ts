@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import type { CAC } from "cac";
+import { fetchAppName } from "../app-metadata.ts";
 import { DEFAULT_DELAY_MS, SteamReviewsClient } from "../client.ts";
 import { ReviewsDatabase, type ScrapeQueryKey } from "../db.ts";
 import { EUserReviewsAppReviewsFilter, EUserReviewsPurchaseType } from "../enums.ts";
@@ -253,6 +254,7 @@ export async function runFetch(
   let totalYieldedThisRun = 0;
   let stoppedEarlyOnRefresh = false;
   let sawTerminalCursor = false;
+  let needsAppName = db.getAppName(options.appid) === null;
   let lastTotalMatching: number | undefined;
   let lastQuerySummary: QuerySummary | undefined;
 
@@ -305,6 +307,12 @@ export async function runFetch(
     console.log(
       `[Page ${page.pageNumber}] Fetched ${page.fetchedCount} (+${batchResult.inserted} new, ~${batchResult.updated} updated, =${batchResult.unchanged} existing | DB total: ${db.countReviews(options.appid)}${totalInfo})`
     );
+
+    if (needsAppName && page.reviews.length > 0 && !options.signal?.aborted) {
+      needsAppName = false;
+      const name = await fetchAppName(options.appid, options.signal);
+      if (name !== null) db.saveAppName(options.appid, name);
+    }
 
     if (options.refresh && page.reviews.length > 0) {
       const reachedSeenBoundary =

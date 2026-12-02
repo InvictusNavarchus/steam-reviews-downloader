@@ -8,7 +8,7 @@ import { parseNonNegativeInt } from "../src/cli/args.ts";
 import { runExport } from "../src/cli/export.ts";
 import { runFetch } from "../src/cli/fetch.ts";
 import { runImport } from "../src/cli/import.ts";
-import { formatEpochDate } from "../src/cli/stats.ts";
+import { formatEpochDate, runStats } from "../src/cli/stats.ts";
 import { ReviewsDatabase } from "../src/db.ts";
 
 const tempDirs: string[] = [];
@@ -103,6 +103,7 @@ describe("SQLite CLI Pipeline", () => {
     const noArgs = runCli(dir);
     const fetch = runCli(dir, "fetch", "--help");
     const exp = runCli(dir, "export", "--help");
+    const stats = runCli(dir, "stats", "--help");
     expect(root.stdout.toString()).toContain("Commands:");
     expect(noArgs.stdout.toString()).toBe(root.stdout.toString());
     expect(fetch.stdout.toString()).toContain("--refresh");
@@ -110,6 +111,7 @@ describe("SQLite CLI Pipeline", () => {
     expect(exp.stdout.toString()).toContain("export [appid] [options]");
     expect(exp.stdout.toString()).toContain("--format");
     expect(exp.stdout.toString()).not.toContain("--refresh");
+    expect(stats.stdout.toString()).toContain("--backfill-app-names");
   });
 
   test("accepts positional and named fetch App IDs", () => {
@@ -275,14 +277,61 @@ describe("SQLite CLI Pipeline", () => {
     expect(readdirSync(dir).filter((name) => name.startsWith(".steam-reviews-export-"))).toEqual([]);
   });
 
+  test("backfills app names in an existing database and shows cached names in offline stats", async () => {
+    const dir = createTempDir();
+    const dbPath = join(dir, "reviews.sqlite");
+    {
+      using db = new ReviewsDatabase(dbPath);
+      for (const appid of [101, 202, 303]) {
+        db.upsertBatch(appid, [{ recommendationid: "1", raw: reviewFixture("1", 1000) }]);
+      }
+      db.db.run("DROP TABLE apps");
+    }
+
+    const requestedAppIds: string[] = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: URL) => {
+      const appid = input.searchParams.get("appids") ?? "";
+      requestedAppIds.push(appid);
+      return Response.json({
+        [appid]: appid === "202" ? { success: false } : { success: true, data: { name: `Game ${appid}` } },
+      });
+    }) as typeof fetch;
+
+    try {
+      await runStats({ dbPath, appid: 101, backfillAppNames: true });
+      expect(requestedAppIds).toEqual(["101"]);
+
+      await runStats({ dbPath, backfillAppNames: true });
+      expect(requestedAppIds).toEqual(["101", "202", "303"]);
+
+      await runStats({ dbPath });
+      expect(requestedAppIds).toEqual(["101", "202", "303"]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+
+    const result = runCli(dir, "stats");
+    expect(result.exitCode).toBe(0);
+    const output = result.stdout.toString();
+    expect(output).toContain("Game 101 (101): 1 reviews");
+    expect(output).toContain("App 202: 1 reviews");
+    expect(output).toContain("Game 303 (303): 1 reviews");
+  });
+
   test("resumes an interrupted fetch from saved cursor and skips when already completed", async () => {
     const dir = createTempDir();
     const dbPath = join(dir, "reviews.sqlite");
     const requestedCursors: string[] = [];
+    const requestedAppIds: (string | null)[] = [];
 
     const mockFetch = async (input: string | URL | Request): Promise<Response> => {
       const urlString = input instanceof Request ? input.url : input.toString();
       const url = new URL(urlString);
+      if (url.hostname === "store.steampowered.com") {
+        requestedAppIds.push(url.searchParams.get("appids"));
+        return Response.json({ 999: { success: true, data: { name: "Test Game" } } });
+      }
       const payload = JSON.parse(url.searchParams.get("input_json") ?? "{}");
       const cursor = payload.cursor ?? "*";
       requestedCursors.push(cursor);
@@ -345,6 +394,10 @@ describe("SQLite CLI Pipeline", () => {
       expect(run1.inserted).toBe(2);
       expect(run1.totalInDbForApp).toBe(2);
       expect(requestedCursors).toEqual(["*"]);
+      {
+        using db = new ReviewsDatabase(dbPath);
+        expect(db.getAppName(999)).toBe("Test Game");
+      }
 
       // Run 2: resume from cursor_2 without limit -> finishes and marks completed
       const run2 = await runFetch({
@@ -383,6 +436,7 @@ describe("SQLite CLI Pipeline", () => {
 
       expect(run3.alreadyCompleted).toBe(true);
       expect(requestedCursors.length).toBe(callsBefore);
+      expect(requestedAppIds).toEqual(["999"]);
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -415,6 +469,7 @@ describe("SQLite CLI Pipeline", () => {
     const mockFetch = async (input: string | URL | Request): Promise<Response> => {
       const urlString = input instanceof Request ? input.url : input.toString();
       const url = new URL(urlString);
+      if (url.hostname === "store.steampowered.com") return new Response(null, { status: 503 });
       const payload = JSON.parse(url.searchParams.get("input_json") ?? "{}");
       const cursor = payload.cursor ?? "*";
       requestedCursors.push(cursor);
@@ -578,6 +633,7 @@ describe("SQLite CLI Pipeline", () => {
     const mockFetch = async (input: string | URL | Request): Promise<Response> => {
       const urlString = input instanceof Request ? input.url : input.toString();
       const url = new URL(urlString);
+      if (url.hostname === "store.steampowered.com") return new Response(null, { status: 503 });
       const payload = JSON.parse(url.searchParams.get("input_json") ?? "{}");
       const cursor = payload.cursor ?? "*";
       requestedCursors.push(cursor);
@@ -690,6 +746,7 @@ describe("SQLite CLI Pipeline", () => {
     const mockFetch = async (input: string | URL | Request): Promise<Response> => {
       const urlString = input instanceof Request ? input.url : input.toString();
       const url = new URL(urlString);
+      if (url.hostname === "store.steampowered.com") return new Response(null, { status: 503 });
       const payload = JSON.parse(url.searchParams.get("input_json") ?? "{}");
       const cursor = payload.cursor ?? "*";
       requestedCursors.push(cursor);

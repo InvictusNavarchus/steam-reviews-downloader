@@ -17,6 +17,18 @@ The default database is `./reviews.sqlite`. Use `--db <path>` on any command to 
 
 Both `fetch` and `export` also accept `--appid 3263320` or `-a 3263320`.
 
+## See which apps are stored
+
+`stats` shows app names and review counts using the local database. `fetch` looks up and caches the Steam Store name when it saves reviews for an app without a name. Apps with unavailable names are shown by App ID.
+
+Run this command to fill in names for reviews already in the database, including imports.
+
+```bash
+bun run start stats --backfill-app-names
+```
+
+Add `--appid 3263320` to look up just that app. Backfill skips cached names and requires an internet connection.
+
 ## Resume or refresh a download
 
 Run `fetch` again with the same App ID, database, and filters to resume from the last saved page. After a fetch completes, use `--refresh` to check for new reviews or add `--filter updated` to include edited reviews.
@@ -41,7 +53,7 @@ bun run start import custom-dump.json --appid 3263320
 - On import, rows without an App ID use `--appid` or a filename like `reviews-3263320.ndjson`. If you pass `--appid`, it must agree with any embedded IDs.
 - For a filename made entirely of digits or starting with a dash, include its directory, for example `./001` or `./-dump.ndjson`.
 
-For direct SQLite queries, use `reviews` for review fields and original JSON, `reviews_fts` for text search, and `scrape_state` for saved progress.
+For direct SQLite queries, use `apps` for cached app names, `reviews` for review fields and original JSON, `reviews_fts` for text search, and `scrape_state` for saved progress. Join `apps` to `reviews` on `appid`.
 
 ## Help and development
 

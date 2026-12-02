@@ -1,19 +1,25 @@
 import { resolve } from "node:path";
 import type { CAC } from "cac";
+import { fetchAppName } from "../app-metadata.ts";
 import { type DatabaseOptions, parseAppId, readTextOption } from "./args.ts";
 import { openSourceDatabase } from "./source-db.ts";
+
+interface StatsCliOptions extends DatabaseOptions {
+  backfillAppNames?: boolean;
+}
 
 export function registerStatsCommand(cli: CAC): void {
   cli.command("stats", "Show stored review counts and fetch progress")
     .usage("stats [options]")
+    .option("--backfill-app-names", "Look up missing names for apps with stored reviews")
     .action(handleStatsCli);
 }
 
-function handleStatsCli(values: DatabaseOptions): void {
+async function handleStatsCli(values: StatsCliOptions): Promise<void> {
   const dbPath = resolve(readTextOption(values.db, "--db"));
   const appid = values.appid === undefined ? undefined : parseAppId(values.appid);
 
-  runStats({ dbPath, appid });
+  await runStats({ dbPath, appid, backfillAppNames: values.backfillAppNames });
 }
 
 export function formatEpochDate(epoch: number | null): string {
@@ -22,9 +28,27 @@ export function formatEpochDate(epoch: number | null): string {
   return Number.isNaN(date.getTime()) ? "-" : date.toISOString().slice(0, 10);
 }
 
-export function runStats(options: { dbPath: string; appid?: number }): void {
+export async function runStats(options: {
+  dbPath: string;
+  appid?: number;
+  backfillAppNames?: boolean;
+}): Promise<void> {
   using db = openSourceDatabase(options.dbPath);
   const stats = db.getAppStats(options.appid);
+
+  if (options.backfillAppNames) {
+    for (const app of stats) {
+      if (app.name !== null) continue;
+      const name = await fetchAppName(app.appid);
+      if (name === null) {
+        console.warn(`Could not look up the name for App ${app.appid}.`);
+        continue;
+      }
+      db.saveAppName(app.appid, name);
+      app.name = name;
+    }
+  }
+
   const states = db.listScrapeStates(options.appid);
 
   console.log(`Database: ${options.dbPath}`);
@@ -35,12 +59,13 @@ export function runStats(options: { dbPath: string; appid?: number }): void {
   } else {
     console.log("Stored Apps:");
     for (const app of stats) {
+      const label = app.name === null ? `App ${app.appid}` : `${app.name} (${app.appid})`;
       const positivePct =
         app.total_reviews > 0
           ? ((app.positive_reviews / app.total_reviews) * 100).toFixed(1)
           : "0.0";
       console.log(
-        `  App ${app.appid}: ${app.total_reviews} reviews (${app.positive_reviews} pos / ${app.negative_reviews} neg, ${positivePct}% positive, ${app.languages_count} languages, ${formatEpochDate(app.earliest_created)} .. ${formatEpochDate(app.latest_created)})`
+        `  ${label}: ${app.total_reviews} reviews (${app.positive_reviews} pos / ${app.negative_reviews} neg, ${positivePct}% positive, ${app.languages_count} languages, ${formatEpochDate(app.earliest_created)} .. ${formatEpochDate(app.latest_created)})`
       );
     }
   }

@@ -67,6 +67,7 @@ export interface ExportFilterOptions {
 
 export interface AppStats {
   appid: number;
+  name: string | null;
   total_reviews: number;
   positive_reviews: number;
   negative_reviews: number;
@@ -254,6 +255,11 @@ function extractColumns(
 }
 
 const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS apps (
+  appid INTEGER PRIMARY KEY,
+  name TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS reviews (
   appid INTEGER NOT NULL,
   recommendationid TEXT NOT NULL,
@@ -943,11 +949,26 @@ export class ReviewsDatabase implements Disposable {
       .all(...params);
   }
 
+  getAppName(appid: number): string | null {
+    return this.db.query<{ name: string }, [number]>("SELECT name FROM apps WHERE appid = ?")
+      .get(appid)?.name ?? null;
+  }
+
+  saveAppName(appid: number, name: string): void {
+    this.db.run(
+      `INSERT INTO apps (appid, name) VALUES (?, ?)
+       ON CONFLICT(appid) DO UPDATE SET name = excluded.name`,
+      [appid, name]
+    );
+  }
+
   getAppStats(appid?: number): AppStats[] {
-    if (appid !== undefined) {
-      return this.db
-        .query<AppStats, [number]>(
-          `SELECT
+    const params = appid === undefined ? [] : [appid];
+    return this.db
+      .query<AppStats, number[]>(
+        `SELECT counts.*, apps.name
+         FROM (
+           SELECT
              appid,
              COUNT(*) AS total_reviews,
              SUM(CASE WHEN voted_up = 1 THEN 1 ELSE 0 END) AS positive_reviews,
@@ -956,28 +977,13 @@ export class ReviewsDatabase implements Disposable {
              MAX(timestamp_created) AS latest_created,
              COUNT(DISTINCT language) AS languages_count
            FROM reviews
-           WHERE appid = ?
+           ${appid === undefined ? "" : "WHERE appid = ?"}
            GROUP BY appid
-           ORDER BY appid ASC`
-        )
-        .all(appid);
-    }
-
-    return this.db
-      .query<AppStats, []>(
-        `SELECT
-           appid,
-           COUNT(*) AS total_reviews,
-           SUM(CASE WHEN voted_up = 1 THEN 1 ELSE 0 END) AS positive_reviews,
-           SUM(CASE WHEN voted_up = 0 THEN 1 ELSE 0 END) AS negative_reviews,
-           MIN(timestamp_created) AS earliest_created,
-           MAX(timestamp_created) AS latest_created,
-           COUNT(DISTINCT language) AS languages_count
-         FROM reviews
-         GROUP BY appid
-         ORDER BY appid ASC`
+         ) AS counts
+         LEFT JOIN apps ON apps.appid = counts.appid
+         ORDER BY counts.appid ASC`
       )
-      .all();
+      .all(...params);
   }
 
   listScrapeStates(appid?: number): ScrapeState[] {
