@@ -4,14 +4,12 @@ import { mkdtempSync, readdirSync, rmSync, symlinkSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { SteamReviewsClient } from "../src/client.ts";
+import { parseNonNegativeInt } from "../src/cli/args.ts";
+import { runExport } from "../src/cli/export.ts";
+import { runFetch } from "../src/cli/fetch.ts";
+import { runImport } from "../src/cli/import.ts";
+import { formatEpochDate } from "../src/cli/stats.ts";
 import { ReviewsDatabase } from "../src/db.ts";
-import {
-  formatEpochDate,
-  parseNonNegativeInt,
-  runExport,
-  runFetch,
-  runImport,
-} from "../src/index.ts";
 
 const tempDirs: string[] = [];
 
