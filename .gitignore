@@ -5,6 +5,9 @@ node_modules
 out
 dist
 *.tgz
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
 
 # code coverage
 coverage

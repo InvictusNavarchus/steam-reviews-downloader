@@ -1,94 +1,685 @@
 import { parseArgs } from "util";
 import { resolve } from "path";
 import type { FileSink } from "bun";
-import { SteamReviewsClient } from "./client.ts";
+import { parseReviewRecord, SteamReviewsClient } from "./client.ts";
+import {
+  inferAppIdFromPath,
+  ReviewsDatabase,
+  type ScrapeQueryKey,
+} from "./db.ts";
 import {
   EUserReviewsAppReviewsFilter,
   EUserReviewsPurchaseType,
   EUserReviewsReviewType,
 } from "./enums.ts";
-import type { Review } from "./types.ts";
+import type { QuerySummary, ReviewRecord } from "./types.ts";
+
+const DEFAULT_DB_FILE = "reviews.sqlite";
+const IMPORT_BATCH_SIZE = 1000;
 
 function printUsage(): void {
   console.log(`
-Steam Reviews Downloader (Modern Bun + TypeScript + Ky + Zod)
+Steam Reviews Downloader (SQLite-first Pipeline + Optional JSON/NDJSON Export)
 
 Usage:
-  bun run src/index.ts <appid> [options]
-  bun run src/index.ts --appid=<appid> [options]
+  bun run src/index.ts fetch <appid> [options]
+  bun run src/index.ts <appid> [options]              (shorthand for 'fetch')
+  bun run src/index.ts export [options]
+  bun run src/index.ts import <file> [options]
+  bun run src/index.ts stats [options]
 
-Options:
+Fetch Options:
   -a, --appid <number>          Steam App ID (e.g. 3263320)
-  -l, --limit <number>          Max reviews to fetch (default: 100, use 0 for all)
+      --db <file>               SQLite database path (default: ./reviews.sqlite)
+  -l, --limit <number>          Max reviews to fetch this run (default: 0 = unlimited)
   -f, --filter <type>           Sort filter: recent, helpful, updated, funny (default: recent)
       --language <lang>         Language code (e.g. english, schinese) or 'all' (default: all)
       --review-type <type>      Review type: all, positive, negative (default: all)
       --purchase-type <type>    Purchase type: all, steam, non_steam (default: all)
-  -o, --output <file>           Output file path (default: ./reviews-<appid>.<format>)
-      --format <format>         Output format: json, ndjson (default: json)
+      --refresh                 Pull only newest/edited reviews from page 1 (recent/updated only)
+      --fresh                   Reset saved resume cursor and restart from page 1
   -d, --delay <ms>              Delay between batch requests in ms (default: 300)
   -k, --api-key <key>           Optional Steam API key (defaults to STEAM_API_KEY env)
-  -h, --help                    Show this help message
+
+Export Options:
+      --db <file>               SQLite database path (default: ./reviews.sqlite)
+  -a, --appid <number>          Filter by Steam App ID (omit to export all apps with per-row appid)
+      --format <format>         Output format: ndjson, json (default: ndjson)
+  -o, --output <file>           Output file path (default: ./reviews[-<appid>].<format>)
+      --language <lang>         Filter by language (default: all)
+      --review-type <type>      Filter sentiment: all, positive, negative (default: all)
+  -l, --limit <number>          Max reviews to export (default: 0 = unlimited)
+
+Import Options:
+      --db <file>               SQLite database path (default: ./reviews.sqlite)
+  -a, --appid <number>          Steam App ID (inferred from reviews-<appid>.<ext> or per-row appid)
+
+Stats Options:
+      --db <file>               SQLite database path (default: ./reviews.sqlite)
+  -a, --appid <number>          Optional Steam App ID filter
 
 Examples:
-  bun run src/index.ts 3263320 --limit 200
-  bun run src/index.ts 3263320 --limit 0 --format ndjson --output carry_the_glass.ndjson
-  bun run src/index.ts 1086940 --filter helpful --language english
+  bun run src/index.ts 3263320
+  bun run src/index.ts fetch 3263320 --refresh
+  bun run src/index.ts fetch 3263320 --db reviews-3263320.sqlite --limit 500
+  bun run src/index.ts export --appid 3263320 --format ndjson --language english
+  bun run src/index.ts import reviews-751780.ndjson
+  bun run src/index.ts stats
 `);
 }
 
-function parseFilter(filterStr?: string): EUserReviewsAppReviewsFilter {
+function parseFilter(filterStr?: string): {
+  name: "recent" | "helpful" | "updated" | "funny";
+  enumValue: EUserReviewsAppReviewsFilter;
+} {
   switch (filterStr?.toLowerCase()) {
     case "helpful":
-      return EUserReviewsAppReviewsFilter.Helpful;
+      return { name: "helpful", enumValue: EUserReviewsAppReviewsFilter.Helpful };
     case "updated":
-      return EUserReviewsAppReviewsFilter.Updated;
+      return { name: "updated", enumValue: EUserReviewsAppReviewsFilter.Updated };
     case "funny":
-      return EUserReviewsAppReviewsFilter.Funny;
+      return { name: "funny", enumValue: EUserReviewsAppReviewsFilter.Funny };
     case "recent":
     default:
-      return EUserReviewsAppReviewsFilter.Recent;
+      return { name: "recent", enumValue: EUserReviewsAppReviewsFilter.Recent };
   }
 }
 
-function parseReviewType(typeStr?: string): EUserReviewsReviewType {
+function parseReviewType(typeStr?: string): {
+  name: "all" | "positive" | "negative";
+  enumValue: EUserReviewsReviewType;
+} {
   switch (typeStr?.toLowerCase()) {
     case "positive":
-      return EUserReviewsReviewType.Positive;
+      return { name: "positive", enumValue: EUserReviewsReviewType.Positive };
     case "negative":
-      return EUserReviewsReviewType.Negative;
+      return { name: "negative", enumValue: EUserReviewsReviewType.Negative };
     case "all":
     default:
-      return EUserReviewsReviewType.All;
+      return { name: "all", enumValue: EUserReviewsReviewType.All };
   }
 }
 
-function parsePurchaseType(typeStr?: string): EUserReviewsPurchaseType {
+function parsePurchaseType(typeStr?: string): {
+  name: "all" | "steam" | "non_steam";
+  enumValue: EUserReviewsPurchaseType;
+} {
   switch (typeStr?.toLowerCase()) {
     case "steam":
-      return EUserReviewsPurchaseType.Steam;
+      return { name: "steam", enumValue: EUserReviewsPurchaseType.Steam };
     case "non_steam":
-      return EUserReviewsPurchaseType.NonSteamPurchase;
+      return { name: "non_steam", enumValue: EUserReviewsPurchaseType.NonSteamPurchase };
     case "all":
     default:
-      return EUserReviewsPurchaseType.All;
+      return { name: "all", enumValue: EUserReviewsPurchaseType.All };
   }
 }
 
-async function main(): Promise<void> {
+export function parsePositiveInt(raw: string | undefined, label: string): number {
+  if (!raw || !/^\d+$/.test(raw)) {
+    throw new Error(`A valid numeric ${label} is required.`);
+  }
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    throw new Error(`A valid positive integer ${label} is required.`);
+  }
+  return value;
+}
+
+export function parseNonNegativeInt(raw: string | undefined, label: string): number {
+  if (raw === undefined || !/^\d+$/.test(raw)) {
+    throw new Error(`A valid non-negative integer ${label} is required (got '${raw ?? ""}').`);
+  }
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`A valid non-negative integer ${label} is required (got '${raw}').`);
+  }
+  return value;
+}
+
+export interface FetchCommandOptions {
+  appid: number;
+  dbPath: string;
+  limit: number;
+  filter: "recent" | "helpful" | "updated" | "funny";
+  languages: string[];
+  reviewType: "all" | "positive" | "negative";
+  purchaseType: "all" | "steam" | "non_steam";
+  delayMs: number;
+  apiKey?: string;
+  refresh: boolean;
+  fresh: boolean;
+  signal?: AbortSignal;
+  client?: SteamReviewsClient;
+}
+
+export interface FetchCommandSummary {
+  pagesFetched: number;
+  inserted: number;
+  updated: number;
+  unchanged: number;
+  totalInDbForApp: number;
+  interrupted: boolean;
+  stoppedEarlyOnRefresh: boolean;
+  alreadyCompleted: boolean;
+}
+
+export async function runFetch(
+  options: FetchCommandOptions
+): Promise<FetchCommandSummary> {
+  if (options.refresh && options.fresh) {
+    throw new Error("Cannot combine --refresh and --fresh in the same run.");
+  }
+
+  const filterInfo = parseFilter(options.filter);
+  const reviewTypeInfo = parseReviewType(options.reviewType);
+  const purchaseTypeInfo = parsePurchaseType(options.purchaseType);
+
+  if (options.refresh && filterInfo.name !== "recent" && filterInfo.name !== "updated") {
+    throw new Error(
+      `--refresh is only supported with chronological filters ('recent' or 'updated'), got '${filterInfo.name}'.`
+    );
+  }
+
+  const queryKey: ScrapeQueryKey = {
+    filter: filterInfo.name,
+    languages: options.languages,
+    reviewType: reviewTypeInfo.name,
+    purchaseType: purchaseTypeInfo.name,
+  };
+
+  using db = new ReviewsDatabase(options.dbPath);
+  const existingState = db.getScrapeState(options.appid, queryKey);
+
+  let initialCursor = "*";
+  let resumed = false;
+  let resumedRefresh = false;
+
+  if (options.fresh) {
+    db.resetScrapeState(options.appid, queryKey);
+  } else if (options.refresh) {
+    if (existingState?.refresh_cursor) {
+      initialCursor = existingState.refresh_cursor;
+      resumedRefresh = true;
+    }
+  } else if (existingState) {
+    if (existingState.status === "completed") {
+      const totalInDb = db.countReviews(options.appid);
+      console.log(
+        `Scrape for App ID ${options.appid} (${filterInfo.name}, ${options.languages.join(",")}) is already marked completed (${totalInDb} reviews in DB).`
+      );
+      console.log(
+        "Use --refresh to fetch newest reviews, or --fresh to restart from page 1."
+      );
+      return {
+        pagesFetched: 0,
+        inserted: 0,
+        updated: 0,
+        unchanged: 0,
+        totalInDbForApp: totalInDb,
+        interrupted: false,
+        stoppedEarlyOnRefresh: false,
+        alreadyCompleted: true,
+      };
+    }
+
+    if (existingState.status === "in_progress" && existingState.next_cursor) {
+      initialCursor = existingState.next_cursor;
+      resumed = true;
+    }
+  }
+
+  const modeLabel = options.refresh
+    ? resumedRefresh
+      ? "Refresh (resuming interrupted refresh)"
+      : "Refresh (newest first)"
+    : resumed
+      ? `Resume (after ${existingState?.pages_fetched ?? 0} saved pages)`
+      : options.fresh
+        ? "Fresh restart"
+        : "Full ingest";
+
+  console.log("Starting Steam reviews SQLite ingestion:");
+  console.log(`  App ID:        ${options.appid}`);
+  console.log(`  Database:      ${options.dbPath}`);
+  console.log(`  Mode:          ${modeLabel}`);
+  console.log(
+    `  Target limit:  ${options.limit === 0 ? "Unlimited (all reviews)" : options.limit}`
+  );
+  console.log(`  Filter:        ${filterInfo.name}`);
+  console.log(`  Language:      ${options.languages.join(", ")}`);
+  console.log(`  Request delay: ${options.delayMs}ms`);
+  console.log("--------------------------------------------------");
+
+  const client = options.client ?? new SteamReviewsClient(options.apiKey);
+  const startTime = performance.now();
+
+  let pagesFetched = 0;
+  let totalInserted = 0;
+  let totalUpdated = 0;
+  let totalUnchanged = 0;
+  let totalYieldedThisRun = 0;
+  let stoppedEarlyOnRefresh = false;
+  let sawTerminalCursor = false;
+  let lastTotalMatching: number | undefined;
+  let lastQuerySummary: QuerySummary | undefined;
+
+  for await (const page of client.iteratePages({
+    appid: options.appid,
+    limit: options.limit,
+    delayMs: options.delayMs,
+    initialCursor,
+    filter: filterInfo.enumValue,
+    languages: options.languages,
+    review_type: reviewTypeInfo.enumValue,
+    purchase_type: purchaseTypeInfo.enumValue,
+    signal: options.signal,
+  })) {
+    pagesFetched++;
+    totalYieldedThisRun += page.reviews.length;
+    lastTotalMatching = page.totalMatching ?? lastTotalMatching;
+    lastQuerySummary = page.querySummary ?? lastQuerySummary;
+
+    const isLastPageFromApi = !page.nextCursor || page.nextCursor === page.cursor;
+    if (isLastPageFromApi) {
+      sawTerminalCursor = true;
+    }
+
+    const batchResult = options.refresh
+      ? db.saveRefreshPage({
+          appid: options.appid,
+          queryKey,
+          records: page.reviews,
+          refreshCursor: isLastPageFromApi ? undefined : page.nextCursor,
+          querySummary: page.querySummary,
+          totalMatching: page.totalMatching,
+        })
+      : db.savePage({
+          appid: options.appid,
+          queryKey,
+          records: page.reviews,
+          nextCursor: isLastPageFromApi ? undefined : page.nextCursor,
+          status: isLastPageFromApi ? "completed" : "in_progress",
+          querySummary: page.querySummary,
+          totalMatching: page.totalMatching,
+        });
+
+    totalInserted += batchResult.inserted;
+    totalUpdated += batchResult.updated;
+    totalUnchanged += batchResult.unchanged;
+
+    const totalInfo =
+      page.totalMatching !== undefined ? ` / ~${page.totalMatching}` : "";
+    console.log(
+      `[Page ${page.pageNumber}] Fetched ${page.fetchedCount} (+${batchResult.inserted} new, ~${batchResult.updated} updated, =${batchResult.unchanged} existing | DB total: ${db.countReviews(options.appid)}${totalInfo})`
+    );
+
+    if (options.refresh && page.reviews.length > 0) {
+      const reachedSeenBoundary =
+        filterInfo.name === "recent"
+          ? batchResult.inserted === 0
+          : batchResult.inserted === 0 && batchResult.updatedTimestampCount === 0;
+
+      if (reachedSeenBoundary) {
+        db.clearRefreshCursor(options.appid, queryKey);
+        stoppedEarlyOnRefresh = true;
+        console.log("Reached already-stored reviews; stopping refresh early.");
+        break;
+      }
+    }
+  }
+
+  const interrupted = Boolean(options.signal?.aborted);
+  const hitLimitBeforeEnd =
+    options.limit > 0 && totalYieldedThisRun >= options.limit && !sawTerminalCursor;
+
+  if (options.refresh) {
+    if (!interrupted && !hitLimitBeforeEnd && !stoppedEarlyOnRefresh) {
+      db.clearRefreshCursor(options.appid, queryKey);
+    }
+  } else if (!interrupted && !hitLimitBeforeEnd) {
+    const totalStoredForQuery = db.countReviewsForQuery(options.appid, queryKey);
+    const suspectedStaleCursor =
+      resumed &&
+      pagesFetched === 0 &&
+      existingState?.total_matching !== null &&
+      existingState?.total_matching !== undefined &&
+      totalStoredForQuery < existingState.total_matching;
+
+    if (suspectedStaleCursor) {
+      console.warn(
+        `Warning: Resumed cursor returned 0 reviews while DB has ${totalStoredForQuery} / ~${existingState.total_matching} matching this query. The saved cursor may have expired; leaving state as in_progress. Re-run with --fresh to restart safely.`
+      );
+    } else {
+      db.markScrapeCompleted(
+        options.appid,
+        queryKey,
+        lastTotalMatching,
+        lastQuerySummary
+      );
+    }
+  }
+
+  const totalInDbForApp = db.countReviews(options.appid);
+  const elapsedSeconds = ((performance.now() - startTime) / 1000).toFixed(2);
+
+  console.log("--------------------------------------------------");
+  if (interrupted) {
+    console.log(`Paused cleanly after ${elapsedSeconds}s (progress saved in SQLite).`);
+    console.log(`Re-run the same command to resume from the last committed page.`);
+  } else {
+    console.log(`Completed in ${elapsedSeconds}s.`);
+  }
+  console.log(
+    `Run summary:   +${totalInserted} new, ~${totalUpdated} updated, =${totalUnchanged} unchanged`
+  );
+  console.log(`Total in DB:   ${totalInDbForApp} reviews for App ID ${options.appid}`);
+  console.log(`Database file: ${options.dbPath}`);
+
+  return {
+    pagesFetched,
+    inserted: totalInserted,
+    updated: totalUpdated,
+    unchanged: totalUnchanged,
+    totalInDbForApp,
+    interrupted,
+    stoppedEarlyOnRefresh,
+    alreadyCompleted: false,
+  };
+}
+
+export interface ExportCommandOptions {
+  dbPath: string;
+  outputPath: string;
+  format: "ndjson" | "json";
+  appid?: number;
+  language?: string;
+  reviewType?: "all" | "positive" | "negative";
+  limit?: number;
+}
+
+function serializeExportRecord(appid: number, rawJson: string, includeAppId: boolean): string {
+  if (!includeAppId) {
+    return rawJson;
+  }
+  const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+  return JSON.stringify({ appid, ...parsed });
+}
+
+export async function runExport(
+  options: ExportCommandOptions
+): Promise<{ exportedCount: number; outputPath: string }> {
+  const resolvedDbPath = resolve(options.dbPath);
+  const resolvedOutputPath = resolve(options.outputPath);
+  if (
+    resolvedOutputPath === resolvedDbPath ||
+    resolvedOutputPath === `${resolvedDbPath}-wal` ||
+    resolvedOutputPath === `${resolvedDbPath}-shm`
+  ) {
+    throw new Error(
+      `Export output path (${resolvedOutputPath}) must not overwrite the SQLite database file.`
+    );
+  }
+
+  using db = new ReviewsDatabase(options.dbPath);
+  const file = Bun.file(options.outputPath);
+  const writer: FileSink = file.writer();
+
+  // Keep single-app exports as untouched raw Steam JSON; attach appid on all-app exports
+  // so multi-app dumps identify each review's game and can round-trip on import.
+  const includeAppId = options.appid === undefined;
+  let exportedCount = 0;
+
+  try {
+    if (options.format === "json") {
+      writer.write("[\n");
+    }
+
+    for (const row of db.iterateExportRecords({
+      appid: options.appid,
+      language: options.language,
+      reviewType: options.reviewType,
+      limit: options.limit,
+    })) {
+      const payload = serializeExportRecord(row.appid, row.rawJson, includeAppId);
+      if (options.format === "ndjson") {
+        writer.write(`${payload}\n`);
+      } else {
+        if (exportedCount > 0) {
+          writer.write(",\n");
+        }
+        writer.write(`  ${payload}`);
+      }
+      exportedCount++;
+    }
+
+    if (options.format === "json") {
+      writer.write(exportedCount > 0 ? "\n]\n" : "]\n");
+    }
+
+    await writer.end();
+  } catch (error) {
+    try {
+      await writer.end();
+    } catch {
+      // ignore flush error on failure
+    }
+    throw error;
+  }
+
+  console.log(
+    `Exported ${exportedCount} reviews (${options.format}) to ${options.outputPath}`
+  );
+  return { exportedCount, outputPath: options.outputPath };
+}
+
+export interface ImportCommandOptions {
+  dbPath: string;
+  inputPath: string;
+  appid?: number;
+}
+
+export interface ImportCommandSummary {
+  totalParsed: number;
+  inserted: number;
+  updated: number;
+  unchanged: number;
+  skipped: number;
+}
+
+function extractRowAppId(raw: Record<string, unknown>): number | undefined {
+  const value = raw.appid;
+  if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) {
+    return value;
+  }
+  if (typeof value === "string" && /^\d+$/.test(value)) {
+    const parsed = Number(value);
+    if (Number.isSafeInteger(parsed) && parsed > 0) {
+      return parsed;
+    }
+  }
+  return undefined;
+}
+
+export async function runImport(
+  options: ImportCommandOptions
+): Promise<ImportCommandSummary> {
+  const file = Bun.file(options.inputPath);
+  if (!(await file.exists())) {
+    throw new Error(`Input file not found: ${options.inputPath}`);
+  }
+
+  using db = new ReviewsDatabase(options.dbPath);
+
+  let totalParsed = 0;
+  let inserted = 0;
+  let updated = 0;
+  let unchanged = 0;
+  let skipped = 0;
+  const batchesByApp = new Map<number, ReviewRecord[]>();
+  let bufferedCount = 0;
+
+  const flushBatches = () => {
+    if (bufferedCount === 0) return;
+    for (const [appid, records] of batchesByApp) {
+      if (records.length === 0) continue;
+      const res = db.upsertBatch(appid, records);
+      inserted += res.inserted;
+      updated += res.updated;
+      unchanged += res.unchanged;
+    }
+    batchesByApp.clear();
+    bufferedCount = 0;
+  };
+
+  const pushRawItem = (item: unknown) => {
+    const record = parseReviewRecord(item);
+    if (!record) {
+      skipped++;
+      return;
+    }
+
+    const rowAppId = options.appid ?? extractRowAppId(record.raw);
+    if (rowAppId === undefined) {
+      throw new Error(
+        `Missing appid for review ${record.recommendationid}. Pass --appid <number> explicitly or import a multi-app export containing per-row appid fields.`
+      );
+    }
+
+    totalParsed++;
+    let list = batchesByApp.get(rowAppId);
+    if (!list) {
+      list = [];
+      batchesByApp.set(rowAppId, list);
+    }
+    list.push(record);
+    bufferedCount++;
+
+    if (bufferedCount >= IMPORT_BATCH_SIZE) {
+      flushBatches();
+    }
+  };
+
+  const startTime = performance.now();
+  const isJsonArrayFile = options.inputPath.toLowerCase().endsWith(".json");
+
+  if (isJsonArrayFile) {
+    const parsed: unknown = await file.json();
+    if (!Array.isArray(parsed)) {
+      throw new Error("Expected a JSON array when importing a .json file.");
+    }
+    for (const item of parsed) {
+      pushRawItem(item);
+    }
+  } else {
+    const decoder = new TextDecoder();
+    let carry = "";
+
+    for await (const chunk of file.stream()) {
+      carry += decoder.decode(chunk, { stream: true });
+      const lines = carry.split("\n");
+      carry = lines.pop() ?? "";
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line) continue;
+
+        let parsedLine: unknown;
+        try {
+          parsedLine = JSON.parse(line);
+        } catch {
+          skipped++;
+          continue;
+        }
+        pushRawItem(parsedLine);
+      }
+    }
+
+    const tail = (carry + decoder.decode()).trim();
+    if (tail) {
+      let parsedTail: unknown;
+      let parseOk = true;
+      try {
+        parsedTail = JSON.parse(tail);
+      } catch {
+        skipped++;
+        parseOk = false;
+      }
+      if (parseOk) {
+        pushRawItem(parsedTail);
+      }
+    }
+  }
+
+  flushBatches();
+
+  const elapsedSeconds = ((performance.now() - startTime) / 1000).toFixed(2);
+  const targetLabel =
+    options.appid !== undefined ? `App ID ${options.appid}` : "embedded per-row App IDs";
+  console.log(
+    `Imported ${totalParsed} reviews (${targetLabel}) into ${options.dbPath} in ${elapsedSeconds}s (+${inserted} new, ~${updated} updated, =${unchanged} existing, ${skipped} skipped)`
+  );
+
+  return { totalParsed, inserted, updated, unchanged, skipped };
+}
+
+export function formatEpochDate(epoch: number | null): string {
+  if (epoch === null) return "-";
+  const date = new Date(epoch * 1000);
+  return Number.isNaN(date.getTime()) ? "-" : date.toISOString().slice(0, 10);
+}
+
+export function runStats(options: { dbPath: string; appid?: number }): void {
+  using db = new ReviewsDatabase(options.dbPath);
+  const stats = db.getAppStats(options.appid);
+  const states = db.listScrapeStates(options.appid);
+
+  console.log(`Database: ${options.dbPath}`);
+  console.log("--------------------------------------------------");
+
+  if (stats.length === 0) {
+    console.log("No reviews stored yet.");
+  } else {
+    console.log("Stored Apps:");
+    for (const app of stats) {
+      const positivePct =
+        app.total_reviews > 0
+          ? ((app.positive_reviews / app.total_reviews) * 100).toFixed(1)
+          : "0.0";
+      console.log(
+        `  App ${app.appid}: ${app.total_reviews} reviews (${app.positive_reviews} pos / ${app.negative_reviews} neg, ${positivePct}% positive, ${app.languages_count} languages, ${formatEpochDate(app.earliest_created)} .. ${formatEpochDate(app.latest_created)})`
+      );
+    }
+  }
+
+  if (states.length > 0) {
+    console.log("\nScrape States:");
+    for (const state of states) {
+      const totalInfo =
+        state.total_matching !== null ? ` / ~${state.total_matching}` : "";
+      const refreshPending = state.refresh_cursor ? " [refresh_pending]" : "";
+      console.log(
+        `  App ${state.appid} [${state.status}]${refreshPending} filter=${state.filter} lang=${state.languages} type=${state.review_type} purchase=${state.purchase_type} pages=${state.pages_fetched}${totalInfo} updated=${formatEpochDate(state.updated_at)}`
+      );
+    }
+  }
+}
+
+async function handleFetchCli(args: string[]): Promise<void> {
   const { values, positionals } = parseArgs({
-    args: Bun.argv.slice(2),
+    args,
     options: {
       appid: { type: "string", short: "a" },
-      limit: { type: "string", short: "l", default: "100" },
+      db: { type: "string", default: DEFAULT_DB_FILE },
+      limit: { type: "string", short: "l", default: "0" },
       filter: { type: "string", short: "f", default: "recent" },
       language: { type: "string", default: "all" },
       "review-type": { type: "string", default: "all" },
       "purchase-type": { type: "string", default: "all" },
-      output: { type: "string", short: "o" },
-      format: { type: "string", default: "json" },
       delay: { type: "string", short: "d", default: "300" },
       "api-key": { type: "string", short: "k" },
+      refresh: { type: "boolean", default: false },
+      fresh: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
     allowPositionals: true,
@@ -96,95 +687,187 @@ async function main(): Promise<void> {
 
   if (values.help) {
     printUsage();
-    process.exit(0);
+    return;
   }
 
-  const rawAppId = values.appid ?? positionals[0];
-  if (!rawAppId || isNaN(Number(rawAppId))) {
-    console.error("Error: A valid numeric Steam App ID is required.");
-    printUsage();
-    process.exit(1);
-  }
-
-  const appid = Number(rawAppId);
-  const limit = Number(values.limit);
-  const delayMs = Math.max(0, Number(values.delay));
-  const format = values.format === "ndjson" ? "ndjson" : "json";
+  const appid = parsePositiveInt(values.appid ?? positionals[0], "Steam App ID");
+  const limit = parseNonNegativeInt(values.limit, "--limit");
+  const delayMs = parseNonNegativeInt(values.delay, "--delay");
+  const dbPath = resolve(process.cwd(), values.db ?? DEFAULT_DB_FILE);
+  const filterInfo = parseFilter(values.filter);
+  const reviewTypeInfo = parseReviewType(values["review-type"]);
+  const purchaseTypeInfo = parsePurchaseType(values["purchase-type"]);
+  const languages = values.language ? [values.language] : ["all"];
   const apiKey = values["api-key"] ?? process.env.STEAM_API_KEY;
 
-  const defaultFileName = `reviews-${appid}.${format}`;
-  const outputPath = resolve(process.cwd(), values.output ?? defaultFileName);
+  const controller = new AbortController();
+  let sigCount = 0;
+  const onSignal = () => {
+    sigCount++;
+    if (sigCount === 1) {
+      console.log(
+        "\nInterrupt received — finishing current page and closing SQLite cleanly..."
+      );
+      controller.abort();
+    } else {
+      process.exit(130);
+    }
+  };
 
-  const filter = parseFilter(values.filter);
-  const reviewType = parseReviewType(values["review-type"]);
-  const purchaseType = parsePurchaseType(values["purchase-type"]);
-  const languages = values.language ? [values.language] : ["all"];
+  process.on("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
 
-  console.log(`Starting Steam reviews downloader:`);
-  console.log(`  App ID:        ${appid}`);
-  console.log(`  Target limit:  ${limit === 0 ? "Unlimited (all reviews)" : limit}`);
-  console.log(`  Filter:        ${values.filter}`);
-  console.log(`  Language:      ${languages.join(", ")}`);
-  console.log(`  Format:        ${format}`);
-  console.log(`  Output file:   ${outputPath}`);
-  console.log(`  Request delay: ${delayMs}ms`);
-  console.log("--------------------------------------------------");
+  try {
+    await runFetch({
+      appid,
+      dbPath,
+      limit,
+      filter: filterInfo.name,
+      languages,
+      reviewType: reviewTypeInfo.name,
+      purchaseType: purchaseTypeInfo.name,
+      delayMs,
+      apiKey,
+      refresh: values.refresh ?? false,
+      fresh: values.fresh ?? false,
+      signal: controller.signal,
+    });
+  } finally {
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
+  }
+}
 
-  const client = new SteamReviewsClient(apiKey);
-  const collectedReviews: Review[] = [];
-  const startTime = performance.now();
+async function handleExportCli(args: string[]): Promise<void> {
+  const { values } = parseArgs({
+    args,
+    options: {
+      db: { type: "string", default: DEFAULT_DB_FILE },
+      appid: { type: "string", short: "a" },
+      format: { type: "string", default: "ndjson" },
+      output: { type: "string", short: "o" },
+      language: { type: "string", default: "all" },
+      "review-type": { type: "string", default: "all" },
+      limit: { type: "string", short: "l", default: "0" },
+      help: { type: "boolean", short: "h", default: false },
+    },
+    allowPositionals: true,
+  });
 
-  let ndjsonWriter: FileSink | undefined;
-  if (format === "ndjson") {
-    const file = Bun.file(outputPath);
-    ndjsonWriter = file.writer();
+  if (values.help) {
+    printUsage();
+    return;
+  }
+
+  const dbPath = resolve(process.cwd(), values.db ?? DEFAULT_DB_FILE);
+  const appid = values.appid
+    ? parsePositiveInt(values.appid, "Steam App ID")
+    : undefined;
+  const format = values.format === "json" ? "json" : "ndjson";
+  const reviewTypeInfo = parseReviewType(values["review-type"]);
+  const limit = parseNonNegativeInt(values.limit, "--limit");
+
+  const defaultName =
+    appid !== undefined ? `reviews-${appid}.${format}` : `reviews.${format}`;
+  const outputPath = resolve(process.cwd(), values.output ?? defaultName);
+
+  await runExport({
+    dbPath,
+    outputPath,
+    format,
+    appid,
+    language: values.language,
+    reviewType: reviewTypeInfo.name,
+    limit,
+  });
+}
+
+async function handleImportCli(args: string[]): Promise<void> {
+  const { values, positionals } = parseArgs({
+    args,
+    options: {
+      db: { type: "string", default: DEFAULT_DB_FILE },
+      appid: { type: "string", short: "a" },
+      help: { type: "boolean", short: "h", default: false },
+    },
+    allowPositionals: true,
+  });
+
+  if (values.help) {
+    printUsage();
+    return;
+  }
+
+  const rawFile = positionals[0];
+  if (!rawFile) {
+    throw new Error("Input file path is required for 'import'.");
+  }
+
+  const inputPath = resolve(process.cwd(), rawFile);
+  const inferredAppId = inferAppIdFromPath(inputPath);
+  const appid = values.appid
+    ? parsePositiveInt(values.appid, "Steam App ID")
+    : inferredAppId;
+
+  const dbPath = resolve(process.cwd(), values.db ?? DEFAULT_DB_FILE);
+  await runImport({ dbPath, inputPath, appid });
+}
+
+function handleStatsCli(args: string[]): void {
+  const { values } = parseArgs({
+    args,
+    options: {
+      db: { type: "string", default: DEFAULT_DB_FILE },
+      appid: { type: "string", short: "a" },
+      help: { type: "boolean", short: "h", default: false },
+    },
+    allowPositionals: true,
+  });
+
+  if (values.help) {
+    printUsage();
+    return;
+  }
+
+  const dbPath = resolve(process.cwd(), values.db ?? DEFAULT_DB_FILE);
+  const appid = values.appid
+    ? parsePositiveInt(values.appid, "Steam App ID")
+    : undefined;
+
+  runStats({ dbPath, appid });
+}
+
+async function main(): Promise<void> {
+  const argv = Bun.argv.slice(2);
+  const firstArg = argv[0];
+
+  if (!firstArg || firstArg === "-h" || firstArg === "--help" || firstArg === "help") {
+    printUsage();
+    return;
   }
 
   try {
-    for await (const review of client.iterateReviews({
-      appid,
-      limit,
-      delayMs,
-      filter,
-      languages,
-      review_type: reviewType,
-      purchase_type: purchaseType,
-      onPageFetched: ({ pageNumber, fetchedCount, totalCollected, totalMatching }) => {
-        const totalInfo = totalMatching !== undefined ? ` / ~${totalMatching}` : "";
-        console.log(
-          `[Page ${pageNumber}] Fetched ${fetchedCount} reviews (Total so far: ${totalCollected}${totalInfo})`
-        );
-      },
-    })) {
-      if (format === "ndjson" && ndjsonWriter) {
-        ndjsonWriter.write(`${JSON.stringify(review)}\n`);
-      } else {
-        collectedReviews.push(review);
-      }
+    switch (firstArg) {
+      case "fetch":
+        await handleFetchCli(argv.slice(1));
+        break;
+      case "export":
+        await handleExportCli(argv.slice(1));
+        break;
+      case "import":
+        await handleImportCli(argv.slice(1));
+        break;
+      case "stats":
+        handleStatsCli(argv.slice(1));
+        break;
+      default:
+        // Bare `<appid>` or `--appid=...` defaults to fetch
+        await handleFetchCli(argv);
+        break;
     }
-
-    if (format === "ndjson" && ndjsonWriter) {
-      await ndjsonWriter.end();
-    } else {
-      await Bun.write(outputPath, JSON.stringify(collectedReviews, null, 2));
-    }
-
-    const elapsedSeconds = ((performance.now() - startTime) / 1000).toFixed(2);
-    const finalCount = format === "ndjson" ? "All stream-written" : collectedReviews.length;
-
-    console.log("--------------------------------------------------");
-    console.log(`Successfully completed in ${elapsedSeconds}s!`);
-    console.log(`Total reviews saved: ${finalCount}`);
-    console.log(`Output written to:   ${outputPath}`);
   } catch (error) {
-    if (ndjsonWriter) {
-      try {
-        await ndjsonWriter.end();
-      } catch {
-        // ignore write stream close error on exit
-      }
-    }
-    console.error("\nDownload encountered an error:", error);
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`Error: ${message}`);
     process.exit(1);
   }
 }
