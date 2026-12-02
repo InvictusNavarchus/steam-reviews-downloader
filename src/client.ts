@@ -110,7 +110,7 @@ function buildRequestPayload(params: GetAppReviewsParams): Record<string, unknow
   return payload;
 }
 
-export const DEFAULT_DELAY_MS = 750;
+export const DEFAULT_DELAY_MS = 300;
 
 export class SteamReviewsClient {
   private readonly http: KyInstance;
