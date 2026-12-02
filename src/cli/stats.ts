@@ -1,4 +1,6 @@
-import { stringWidth, stripANSI, wrapAnsi } from "bun";
+import { createTable } from "@visulima/tabular";
+import { NO_BORDER } from "@visulima/tabular/style";
+import { stringWidth, stripANSI } from "bun";
 import { resolve } from "node:path";
 import type { CAC } from "cac";
 import { fetchAppName } from "../app-metadata.ts";
@@ -25,35 +27,35 @@ function printTable(columns: TableColumn[], rows: string[][]): void {
       return Math.max(width, ...lines.map((line) => stringWidth(line)));
     }, 0);
     const width = Math.min(Math.max(dataWidth, stringWidth(column.title)), column.maxWidth ?? Infinity);
+    // Keep IDs and counts on one line when the table has to shrink.
     const minWidth = Math.max(column.minWidth ?? width, column.right ? dataWidth : 0);
-    return { ...column, width, minWidth };
+    return { width, minWidth };
   });
 
-  const tableWidth = layout.reduce((sum, column) => sum + column.width, 2 * (columns.length - 1));
+  const gaps = columns.length - 1;
+  const tableWidth = layout.reduce((sum, column) => sum + column.width, 2 * gaps);
   let overflow = tableWidth - (process.stdout.columns || tableWidth);
   for (const column of layout) {
     const shrink = Math.min(Math.max(0, overflow), Math.max(0, column.width - column.minWidth));
     column.width -= shrink;
     overflow -= shrink;
   }
-  const gap = overflow > 0 ? " " : "  ";
+  const gap = overflow > 0 ? 1 : 2;
 
-  function printRow(row: string[]): void {
-    const cells = layout.map(({ width }, index) => wrapAnsi(row[index] ?? "", width, { hard: true }).split("\n"));
-    const height = Math.max(...cells.map((lines) => lines.length));
-    for (let line = 0; line < height; line++) {
-      const content = layout.map(({ width, right }, index) => {
-        const value = cells[index]?.[line] ?? "";
-        const padding = " ".repeat(Math.max(0, width - stringWidth(value)));
-        return right ? padding + value : value + padding;
-      });
-      console.log(content.join(gap).trimEnd());
-    }
-  }
-
-  printRow(columns.map(({ title }) => title));
-  console.log(layout.map(({ width }) => "─".repeat(width)).join(gap));
-  for (const row of rows) printRow(row);
+  const table = createTable({
+    terminalWidth: layout.reduce((sum, column) => sum + column.width, gap * gaps),
+    columnWidths: layout.map(({ width }) => width),
+    colAligns: columns.map(({ right }) => (right ? "right" : "left")),
+    wordWrap: { wrapMode: "BREAK_WORDS" },
+    gap: 0,
+    style: {
+      border: { ...NO_BORDER, bodyJoin: { char: " ".repeat(gap), width: gap } },
+      paddingLeft: 0,
+      paddingRight: 0,
+    },
+  }).setHeaders(columns.map(({ title }) => title));
+  for (const row of rows) table.addRow(row);
+  console.log(table.toString().replace(/ +$/gm, ""));
 }
 
 export function registerStatsCommand(cli: CAC): void {
