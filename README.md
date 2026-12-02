@@ -72,8 +72,10 @@ Stream lossless `raw_json` records from SQLite into `.ndjson` (default) or `.jso
 bun run start export --appid 3263320 --language english --review-type negative --format ndjson
 
 # Export up to 500 reviews as formatted JSON array
-bun run start export --appid 3263320 --format json --limit 500 --output sample.json
+bun run start export --appid 3263320 --limit 500 --output sample.json
 ```
+
+The output extension selects JSON or NDJSON when `--format` is omitted. Pass `--overwrite` to replace an existing export. `export` and `stats` require an existing database. Use `fetch` or `import` to create one.
 
 ### 4. Import Existing NDJSON / JSON Files (`import`)
 
@@ -115,8 +117,9 @@ bun run start stats --appid 3263320
 | :--- | :--- | :--- | :--- |
 | `--db` | | `./reviews.sqlite` | SQLite database file path |
 | `--appid` | `-a` | *all apps* | Filter by Steam App ID |
-| `--format` | | `ndjson` | Output format: `ndjson` or `json` |
+| `--format` | | From `.ndjson` or `.json`, otherwise `ndjson` | Output format. Must agree with a recognized output extension. |
 | `--output` | `-o` | `reviews[-<appid>].<ext>` | Output file path |
+| `--overwrite` | | `false` | Replace an existing output file |
 | `--language` | | `all` | Filter by language |
 | `--review-type` | | `all` | Filter sentiment: `all`, `positive`, `negative` |
 | `--limit` | `-l` | `0` | Max reviews to export (`0` for unlimited) |

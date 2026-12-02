@@ -526,8 +526,8 @@ export class ReviewsDatabase implements Disposable {
   private readonly saveRefreshPageTx;
   private readonly upsertBatchTx;
 
-  constructor(filename = "reviews.sqlite") {
-    this.db = new Database(filename, { create: true, strict: true });
+  constructor(filename = "reviews.sqlite", { create = true } = {}) {
+    this.db = new Database(filename, { create, strict: true });
     this.db.run("PRAGMA journal_mode = WAL;");
     this.db.run("PRAGMA synchronous = NORMAL;");
     this.db.run("PRAGMA busy_timeout = 5000;");

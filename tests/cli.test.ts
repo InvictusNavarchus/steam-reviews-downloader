@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "fs";
+import { Database } from "bun:sqlite";
+import { mkdtempSync, readdirSync, rmSync, symlinkSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { SteamReviewsClient } from "../src/client.ts";
@@ -136,6 +137,84 @@ describe("SQLite CLI Pipeline", () => {
     using db = new ReviewsDatabase(join(dir, "roundtrip.sqlite"));
     expect(db.countReviews(101)).toBe(0);
     expect(db.countReviews(202)).toBe(1);
+  });
+
+  test("infers export format and requires explicit overwrite", async () => {
+    const dir = createTempDir();
+    const input = "reviews-101.ndjson";
+    const output = "sample.json";
+    const raw = reviewFixture("1", 1000);
+    await Bun.write(join(dir, input), `${JSON.stringify(raw)}\n`);
+    expect(runCli(dir, "import", input).exitCode).toBe(0);
+
+    const conflict = runCli(dir, "export", "--format", "ndjson", "-o", output);
+    expect(conflict.exitCode).toBe(1);
+    expect(conflict.stderr.toString()).toContain("conflicts with the .json output extension");
+    await Bun.write(join(dir, output), "existing output");
+
+    const refused = runCli(dir, "export", "--appid=101", "-o", output);
+    expect(refused.exitCode).toBe(1);
+    expect(refused.stderr.toString()).toContain("Pass --overwrite");
+    expect(await Bun.file(join(dir, output)).text()).toBe("existing output");
+
+    const replaced = runCli(dir, "export", "--appid=101", "-o", output, "--overwrite");
+    expect(replaced.exitCode).toBe(0);
+    expect(await Bun.file(join(dir, output)).json()).toEqual([raw]);
+  });
+
+  test.each(["stats", "export"])("%s requires an existing database", (command) => {
+    const dir = createTempDir();
+    const result = runCli(dir, command, "--db", "missing.sqlite");
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain("Source database file not found");
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  test("publishes an empty NDJSON export without replacing concurrent output", async () => {
+    const dir = createTempDir();
+    const dbPath = join(dir, "reviews.sqlite");
+    const outputPath = join(dir, "reviews.ndjson");
+    new ReviewsDatabase(dbPath).close();
+    const options = { dbPath, outputPath, format: "ndjson" } as const;
+    const results = await Promise.allSettled([runExport(options), runExport(options)]);
+    expect(results.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const refusal = results.find((result) => result.status === "rejected");
+    expect(refusal?.reason).toBeInstanceOf(Error);
+    expect(refusal?.reason.message).toContain("Pass --overwrite");
+    expect(await Bun.file(outputPath).exists()).toBe(true);
+    expect(await Bun.file(outputPath).text()).toBe("");
+    expect(readdirSync(dir).filter((name) => name.startsWith(".steam-reviews-export-"))).toEqual([]);
+  });
+
+  test("protects the source database through a directory alias", async () => {
+    const dir = createTempDir();
+    const dbPath = join(dir, "reviews.sqlite");
+    new ReviewsDatabase(dbPath).close();
+    symlinkSync(dir, join(dir, "alias"), "dir");
+    await expect(runExport({
+      dbPath,
+      outputPath: join(dir, "alias", "reviews.sqlite"),
+      format: "ndjson",
+      overwrite: true,
+    })).rejects.toThrow("must not overwrite the SQLite database");
+  });
+
+  test("preserves an existing export if serialization fails", async () => {
+    const dir = createTempDir();
+    const dbPath = join(dir, "reviews.sqlite");
+    const outputPath = join(dir, "reviews.json");
+    {
+      using db = new ReviewsDatabase(dbPath);
+      db.upsertBatch(101, [{ recommendationid: "1", raw: reviewFixture("1", 1000) }]);
+    }
+    {
+      using db = new Database(dbPath);
+      db.run("UPDATE reviews SET raw_json = 'bad json'");
+    }
+    await Bun.write(outputPath, "existing output");
+    await expect(runExport({ dbPath, outputPath, format: "json", overwrite: true })).rejects.toThrow();
+    expect(await Bun.file(outputPath).text()).toBe("existing output");
+    expect(readdirSync(dir).filter((name) => name.startsWith(".steam-reviews-export-"))).toEqual([]);
   });
 
   test("resumes an interrupted fetch from saved cursor and skips when already completed", async () => {

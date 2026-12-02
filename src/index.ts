@@ -1,6 +1,7 @@
 import { parseArgs, type ParseArgsConfig } from "util";
-import { resolve } from "path";
-import type { FileSink } from "bun";
+import { lstatSync, statSync } from "node:fs";
+import { link, mkdtemp, realpath, rename, rm } from "node:fs/promises";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { DEFAULT_DELAY_MS, parseReviewRecord, SteamReviewsClient } from "./client.ts";
 import {
   inferAppIdFromPath,
@@ -45,8 +46,9 @@ Export stored reviews to a file.
 Options:
       --db <file>               SQLite database path (default: ./reviews.sqlite)
   -a, --appid <number>          Filter by Steam App ID (omit to export all apps with per-row appid)
-      --format <format>         Output format: ndjson, json (default: ndjson)
+      --format <format>         Output format: ndjson or json (from output extension, or ndjson)
   -o, --output <file>           Output file path (default: ./reviews[-<appid>].<format>)
+      --overwrite               Replace an existing output file
       --language <lang>         Filter by language (default: all)
       --review-type <type>      Filter sentiment: all, positive, negative (default: all)
   -l, --limit <number>          Max reviews to export (default: 0 = unlimited)`,
@@ -421,10 +423,18 @@ export interface ExportCommandOptions {
   dbPath: string;
   outputPath: string;
   format: "ndjson" | "json";
+  overwrite?: boolean;
   appid?: number;
   language?: string;
   reviewType?: "all" | "positive" | "negative";
   limit?: number;
+}
+
+function openSourceDatabase(dbPath: string): ReviewsDatabase {
+  if (!statSync(dbPath, { throwIfNoEntry: false })?.isFile()) {
+    throw new Error(`Source database file not found: ${dbPath}`);
+  }
+  return new ReviewsDatabase(dbPath, { create: false });
 }
 
 function serializeExportRecord(appid: number, rawJson: string, includeAppId: boolean): string {
@@ -440,60 +450,77 @@ export async function runExport(
 ): Promise<{ exportedCount: number; outputPath: string }> {
   const resolvedDbPath = resolve(options.dbPath);
   const resolvedOutputPath = resolve(options.outputPath);
-  if (
-    resolvedOutputPath === resolvedDbPath ||
-    resolvedOutputPath === `${resolvedDbPath}-wal` ||
-    resolvedOutputPath === `${resolvedDbPath}-shm`
-  ) {
-    throw new Error(
-      `Export output path (${resolvedOutputPath}) must not overwrite the SQLite database file.`
-    );
+  using db = openSourceDatabase(resolvedDbPath);
+
+  const dbRealPath = await realpath(resolvedDbPath);
+  const outputDir = await realpath(dirname(resolvedOutputPath));
+  const outputPath = join(outputDir, basename(resolvedOutputPath));
+  const protectedPaths = [resolvedDbPath, dbRealPath].flatMap((path) =>
+    ["", "-wal", "-shm", "-journal"].map((suffix) => path + suffix)
+  );
+  if (protectedPaths.includes(outputPath) || protectedPaths.includes(resolvedOutputPath)) {
+    throw new Error(`Export output path (${resolvedOutputPath}) must not overwrite the SQLite database file.`);
   }
 
-  using db = new ReviewsDatabase(options.dbPath);
-  const file = Bun.file(options.outputPath);
-  const writer: FileSink = file.writer();
+  const outputExistsError = () => new Error(`Output file already exists: ${resolvedOutputPath}. Pass --overwrite to replace it.`);
+  if (!options.overwrite && lstatSync(outputPath, { throwIfNoEntry: false })) {
+    throw outputExistsError();
+  }
 
   // Keep single-app exports as untouched raw Steam JSON; attach appid on all-app exports
   // so multi-app dumps identify each review's game and can round-trip on import.
   const includeAppId = options.appid === undefined;
   let exportedCount = 0;
 
+  const tempDir = await mkdtemp(join(outputDir, ".steam-reviews-export-"));
+  const tempPath = join(tempDir, "data");
   try {
-    if (options.format === "json") {
-      writer.write("[\n");
-    }
-
-    for (const row of db.iterateExportRecords({
-      appid: options.appid,
-      language: options.language,
-      reviewType: options.reviewType,
-      limit: options.limit,
-    })) {
-      const payload = serializeExportRecord(row.appid, row.rawJson, includeAppId);
-      if (options.format === "ndjson") {
-        writer.write(`${payload}\n`);
-      } else {
-        if (exportedCount > 0) {
-          writer.write(",\n");
-        }
-        writer.write(`  ${payload}`);
-      }
-      exportedCount++;
-    }
-
-    if (options.format === "json") {
-      writer.write(exportedCount > 0 ? "\n]\n" : "]\n");
-    }
-
-    await writer.end();
-  } catch (error) {
+    const writer = Bun.file(tempPath).writer();
     try {
+      if (options.format === "json") {
+        writer.write("[\n");
+      }
+
+      for (const row of db.iterateExportRecords({
+        appid: options.appid,
+        language: options.language,
+        reviewType: options.reviewType,
+        limit: options.limit,
+      })) {
+        const payload = serializeExportRecord(row.appid, row.rawJson, includeAppId);
+        if (options.format === "ndjson") {
+          writer.write(`${payload}\n`);
+        } else {
+          if (exportedCount > 0) {
+            writer.write(",\n");
+          }
+          writer.write(`  ${payload}`);
+        }
+        exportedCount++;
+      }
+
+      if (options.format === "json") {
+        writer.write(exportedCount > 0 ? "\n]\n" : "]\n");
+      }
+    } finally {
       await writer.end();
-    } catch {
-      // ignore flush error on failure
     }
-    throw error;
+
+    if (options.overwrite) {
+      await rename(tempPath, outputPath);
+    } else {
+      try {
+        // A concurrent export can create the target after the preflight check.
+        await link(tempPath, outputPath);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+          throw outputExistsError();
+        }
+        throw error;
+      }
+    }
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
   }
 
   console.log(
@@ -669,7 +696,7 @@ export function formatEpochDate(epoch: number | null): string {
 }
 
 export function runStats(options: { dbPath: string; appid?: number }): void {
-  using db = new ReviewsDatabase(options.dbPath);
+  using db = openSourceDatabase(options.dbPath);
   const stats = db.getAppStats(options.appid);
   const states = db.listScrapeStates(options.appid);
 
@@ -809,8 +836,9 @@ async function handleFetchCli(args: string[]): Promise<void> {
 async function handleExportCli(args: string[]): Promise<void> {
   const { values, positionals } = parseCommandArgs(args, {
     ...sharedOptions,
-    format: { type: "string", default: "ndjson" },
+    format: { type: "string" },
     output: { type: "string", short: "o" },
+    overwrite: { type: "boolean" },
     language: { type: "string", default: "all" },
     "review-type": { type: "string", default: "all" },
     limit: { type: "string", short: "l", default: "0" },
@@ -826,9 +854,14 @@ async function handleExportCli(args: string[]): Promise<void> {
   const appid = values.appid
     ? parsePositiveInt(values.appid, "Steam App ID")
     : undefined;
-  const format = values.format;
+  const extension = values.output ? extname(values.output).toLowerCase() : "";
+  const inferredFormat = extension === ".json" ? "json" : extension === ".ndjson" ? "ndjson" : undefined;
+  const format = values.format ?? inferredFormat ?? "ndjson";
   if (format !== "json" && format !== "ndjson") {
     throw new Error(`Invalid --format '${format}'. Choose ndjson or json.`);
+  }
+  if (inferredFormat !== undefined && inferredFormat !== format) {
+    throw new Error(`--format ${format} conflicts with the ${extension} output extension.`);
   }
   const reviewTypeInfo = parseReviewType(values["review-type"]);
   const limit = parseNonNegativeInt(values.limit, "--limit");
@@ -841,6 +874,7 @@ async function handleExportCli(args: string[]): Promise<void> {
     dbPath,
     outputPath,
     format,
+    overwrite: values.overwrite,
     appid,
     language: values.language,
     reviewType: reviewTypeInfo.name,
