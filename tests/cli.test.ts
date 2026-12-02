@@ -314,9 +314,39 @@ describe("SQLite CLI Pipeline", () => {
     const result = runCli(dir, "stats");
     expect(result.exitCode).toBe(0);
     const output = result.stdout.toString();
-    expect(output).toContain("Game 101 (101): 1 reviews");
-    expect(output).toContain("App 202: 1 reviews");
-    expect(output).toContain("Game 303 (303): 1 reviews");
+    expect(output).toMatch(/^Game 101 +101 +1 /m);
+    expect(output).toMatch(/^- +202 +1 /m);
+    expect(output).toMatch(/^Game 303 +303 +1 /m);
+  });
+
+  test("shows review counts and scrape progress in aligned tables", () => {
+    const dir = createTempDir();
+    const appid = 4197610;
+    const queryKey = { filter: "recent", languages: ["all"], reviewType: "all", purchaseType: "all" };
+    {
+      using db = new ReviewsDatabase(join(dir, "reviews.sqlite"));
+      db.saveAppName(appid, "図書館 Librarian: Tidy Up the Arcane Library!");
+      db.savePage({
+        appid,
+        queryKey,
+        records: [
+          { recommendationid: "1", raw: reviewFixture("1", 1_777_507_200) },
+          { recommendationid: "2", raw: reviewFixture("2", 1_796_169_600, { voted_up: false }) },
+        ],
+        status: "completed",
+        totalMatching: 32_681,
+      });
+      db.saveRefreshPage({ appid, queryKey, records: [], refreshCursor: "next" });
+    }
+
+    const result = runCli(dir, "stats");
+    expect(result.exitCode).toBe(0);
+    const output = result.stdout.toString();
+    expect(output).toMatch(/^App +App ID +Reviews +Pos\. +Neg\. +Positive +Langs +Review dates$/m);
+    expect(output).toMatch(/^図書館 Librarian: Tidy Up the +4197610 +2 +1 +1 +50\.0% +1 +2026-04-30 to 2026-12-02$/m);
+    expect(output).toContain("\nArcane Library!\n");
+    expect(output).toMatch(/^4197610 +completed +recent +all +all +all +1 +32,681 +\d{4}-\d{2}-\d{2}$/m);
+    expect(output).toMatch(/^ +refresh pending$/m);
   });
 
   test("resumes an interrupted fetch from saved cursor and skips when already completed", async () => {

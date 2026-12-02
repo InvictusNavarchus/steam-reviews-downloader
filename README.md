@@ -19,7 +19,7 @@ Both `fetch` and `export` also accept `--appid 3263320` or `-a 3263320`.
 
 ## See which apps are stored
 
-`stats` shows app names and review counts using the local database. `fetch` looks up and caches the Steam Store name when it saves reviews for an app without a name. Apps with unavailable names are shown by App ID.
+`stats` shows stored review counts, ratings, languages, and date ranges in a table, followed by scrape progress when available. `fetch` looks up and caches the Steam Store name when it saves reviews for an app without a name. Apps with unavailable names are shown by App ID.
 
 Run this command to fill in names for reviews already in the database, including imports.
 
