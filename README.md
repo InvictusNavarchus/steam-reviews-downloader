@@ -77,7 +77,7 @@ bun run start export --appid 3263320 --format json --limit 500 --output sample.j
 
 ### 4. Import Existing NDJSON / JSON Files (`import`)
 
-Load existing dumps into SQLite without re-scraping Steam (`--appid` is auto-inferred from filenames matching `reviews-<appid>.<ext>`, or read per-row from all-app exports). `.ndjson` files are streamed line-by-line with O(1) memory and are recommended for large dumps; `.json` array files are loaded into memory before batching:
+Load existing dumps into SQLite using the App ID embedded in each review. For rows without an App ID, pass `--appid` or use a filename matching `reviews-<appid>.<ext>`. An explicit `--appid` must agree with embedded IDs. The importer streams `.ndjson` files line by line and loads `.json` arrays into memory before batching.
 
 ```bash
 bun run start import reviews-751780.ndjson

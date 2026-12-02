@@ -56,7 +56,9 @@ Import a JSON array or NDJSON dump into SQLite.
 
 Options:
       --db <file>               SQLite database path (default: ./reviews.sqlite)
-  -a, --appid <number>          Steam App ID (inferred from reviews-<appid>.<ext> or per-row appid)`,
+  -a, --appid <number>          App ID for rows without one. Must match embedded App IDs.
+
+When --appid is omitted, rows without an App ID use a reviews-<appid>.<ext> filename.`,
   stats: `Usage: bun run start stats [options]
 
 Show stored review counts and fetch progress.
@@ -430,7 +432,7 @@ function serializeExportRecord(appid: number, rawJson: string, includeAppId: boo
     return rawJson;
   }
   const parsed = JSON.parse(rawJson) as Record<string, unknown>;
-  return JSON.stringify({ appid, ...parsed });
+  return JSON.stringify({ ...parsed, appid });
 }
 
 export async function runExport(
@@ -537,6 +539,7 @@ export async function runImport(
   }
 
   using db = new ReviewsDatabase(options.dbPath);
+  const inferredAppId = inferAppIdFromPath(options.inputPath);
 
   let totalParsed = 0;
   let inserted = 0;
@@ -566,10 +569,19 @@ export async function runImport(
       return;
     }
 
-    const rowAppId = options.appid ?? extractRowAppId(record.raw);
+    const embeddedAppId = extractRowAppId(record.raw);
+    if (Object.hasOwn(record.raw, "appid") && embeddedAppId === undefined) {
+      throw new Error(`Invalid embedded App ID for review ${record.recommendationid}.`);
+    }
+    if (options.appid !== undefined && embeddedAppId !== undefined && options.appid !== embeddedAppId) {
+      throw new Error(
+        `--appid ${options.appid} conflicts with embedded App ID ${embeddedAppId} for review ${record.recommendationid}.`
+      );
+    }
+    const rowAppId = embeddedAppId ?? options.appid ?? inferredAppId;
     if (rowAppId === undefined) {
       throw new Error(
-        `Missing appid for review ${record.recommendationid}. Pass --appid <number> explicitly or import a multi-app export containing per-row appid fields.`
+        `Missing appid for review ${record.recommendationid}. Pass --appid <number> or use a reviews-<appid>.<ext> filename.`
       );
     }
 
@@ -642,7 +654,7 @@ export async function runImport(
 
   const elapsedSeconds = ((performance.now() - startTime) / 1000).toFixed(2);
   const targetLabel =
-    options.appid !== undefined ? `App ID ${options.appid}` : "embedded per-row App IDs";
+    options.appid !== undefined ? `App ID ${options.appid}` : "embedded or filename App IDs";
   console.log(
     `Imported ${totalParsed} reviews (${targetLabel}) into ${options.dbPath} in ${elapsedSeconds}s (+${inserted} new, ~${updated} updated, =${unchanged} existing, ${skipped} skipped)`
   );
@@ -851,10 +863,9 @@ async function handleImportCli(args: string[]): Promise<void> {
   }
 
   const inputPath = resolve(process.cwd(), rawFile);
-  const inferredAppId = inferAppIdFromPath(inputPath);
   const appid = values.appid
     ? parsePositiveInt(values.appid, "Steam App ID")
-    : inferredAppId;
+    : undefined;
 
   const dbPath = resolve(process.cwd(), values.db ?? DEFAULT_DB_FILE);
   await runImport({ dbPath, inputPath, appid });

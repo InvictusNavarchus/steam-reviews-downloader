@@ -102,6 +102,42 @@ describe("SQLite CLI Pipeline", () => {
     expect(exp.stdout.toString()).not.toContain("--refresh");
   });
 
+  test("uses embedded App IDs before the filename and rejects conflicting explicit IDs", async () => {
+    const dir = createTempDir();
+    const input = "reviews-101.ndjson";
+    const reviews = [reviewFixture("1", 1000), reviewFixture("2", 2000, { appid: "202" })];
+    await Bun.write(join(dir, input), reviews.map((review) => JSON.stringify(review)).join("\n"));
+
+    const conflict = runCli(dir, "import", input, "--appid", "101");
+    expect(conflict.exitCode).toBe(1);
+    expect(conflict.stderr.toString()).toContain("--appid 101 conflicts with embedded App ID 202");
+
+    const imported = runCli(dir, "import", input);
+    expect(imported.exitCode).toBe(0);
+    using db = new ReviewsDatabase(join(dir, "reviews.sqlite"));
+    expect(db.countReviews(101)).toBe(1);
+    expect(db.countReviews(202)).toBe(1);
+  });
+
+  test("exports the stored App ID even when legacy raw JSON contains a different one", async () => {
+    const dir = createTempDir();
+    const dbPath = join(dir, "reviews.sqlite");
+    const outputPath = join(dir, "reviews-101.json");
+    const raw = reviewFixture("1", 1000, { appid: 101 });
+    {
+      using db = new ReviewsDatabase(dbPath);
+      db.upsertBatch(202, [{ recommendationid: "1", raw }]);
+    }
+
+    await runExport({ dbPath, outputPath, format: "json" });
+    expect(await Bun.file(outputPath).json()).toEqual([{ ...raw, appid: 202 }]);
+    const imported = runCli(dir, "import", outputPath, "--db", "roundtrip.sqlite");
+    expect(imported.exitCode).toBe(0);
+    using db = new ReviewsDatabase(join(dir, "roundtrip.sqlite"));
+    expect(db.countReviews(101)).toBe(0);
+    expect(db.countReviews(202)).toBe(1);
+  });
+
   test("resumes an interrupted fetch from saved cursor and skips when already completed", async () => {
     const dir = createTempDir();
     const dbPath = join(dir, "reviews.sqlite");
