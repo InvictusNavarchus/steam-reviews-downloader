@@ -3,10 +3,38 @@ import { parseReviewRecord, SteamReviewsClient } from "../src/client.ts";
 import { EUserReviewsAppReviewsFilter } from "../src/enums.ts";
 import { getAppReviewsResponseSchema, reviewSchema } from "../src/types.ts";
 
+function makeReview(overrides: Record<string, unknown> = {}) {
+  return {
+    recommendationid: "198648977",
+    author: {
+      steamid: "76561198360974676",
+      num_reviews: 12,
+      playtime_forever: 348,
+      playtime_last_two_weeks: 45,
+      playtime_at_review: 180,
+      last_played: 1720000000,
+    },
+    language: "english",
+    review: "Great co-op game to play with friends!",
+    timestamp_created: 1719800000,
+    timestamp_updated: 1719800000,
+    voted_up: true,
+    votes_up: 14,
+    votes_funny: 7,
+    weighted_vote_score: 0.85,
+    comment_count: 1,
+    steam_purchase: true,
+    received_for_free: false,
+    written_during_early_access: false,
+    primarily_steam_deck: false,
+    refunded: false,
+    ...overrides,
+  };
+}
+
 describe("Steam Reviews Schema Validation", () => {
   test("successfully validates a full review object", () => {
-    const rawReview = {
-      recommendationid: "198648977",
+    const rawReview = makeReview({
       author: {
         steamid: "76561198360974676",
         num_reviews: 12,
@@ -16,20 +44,6 @@ describe("Steam Reviews Schema Validation", () => {
         deck_playtime_at_review: 0,
         last_played: 1720000000,
       },
-      language: "english",
-      review: "Great co-op game to play with friends!",
-      timestamp_created: 1719800000,
-      timestamp_updated: 1719800000,
-      voted_up: true,
-      votes_up: 14,
-      votes_funny: 7,
-      weighted_vote_score: 0.85,
-      comment_count: 1,
-      steam_purchase: true,
-      received_for_free: false,
-      written_during_early_access: false,
-      primarily_steam_deck: false,
-      refunded: false,
       hardware: {
         os: "Windows 11",
         cpu_name: "AMD Ryzen 7 7800X3D",
@@ -37,7 +51,7 @@ describe("Steam Reviews Schema Validation", () => {
         system_ram: 32768,
         vram_size: 16384,
       },
-    };
+    });
 
     const parsed = reviewSchema.parse(rawReview);
     expect(parsed.recommendationid).toBe("198648977");
@@ -47,31 +61,25 @@ describe("Steam Reviews Schema Validation", () => {
     expect(parsed.hardware?.cpu_name).toBe("AMD Ryzen 7 7800X3D");
   });
 
-  test("handles numeric recommendationid and steamid via coercion", () => {
-    const rawReview = {
-      recommendationid: 123456789,
+  test("allows optional protobuf fields to be omitted and rejects non-official field types", () => {
+    const minimalReview = makeReview({
       author: {
-        steamid: 987654321,
+        steamid: "987654321",
         playtime_forever: 100,
-        playtime_at_review: 50,
+        playtime_last_two_weeks: 0,
+        last_played: 1700000000,
       },
-      language: "english",
-      review: "Decent game",
-      timestamp_created: 1700000000,
-      timestamp_updated: 1700000000,
-      voted_up: false,
-      votes_up: 0,
-      votes_funny: 0,
-      weighted_vote_score: 0,
-      comment_count: 0,
-      steam_purchase: false,
-      received_for_free: false,
-      written_during_early_access: false,
-    };
+    });
 
-    const parsed = reviewSchema.parse(rawReview);
-    expect(parsed.recommendationid).toBe("123456789");
-    expect(parsed.author.steamid).toBe("987654321");
+    const parsed = reviewSchema.parse(minimalReview);
+    expect(parsed.author.playtime_at_review).toBeUndefined();
+    expect(parsed.author.deck_playtime_at_review).toBeUndefined();
+    expect(parsed.developer_response).toBeUndefined();
+    expect(parsed.hardware).toBeUndefined();
+
+    expect(reviewSchema.safeParse(makeReview({ recommendationid: 123456789 })).success).toBe(false);
+    expect(reviewSchema.safeParse(makeReview({ weighted_vote_score: "0.5" })).success).toBe(false);
+    expect(reviewSchema.safeParse(makeReview({ weighted_vote_score: Number.POSITIVE_INFINITY })).success).toBe(false);
   });
 
   test("validates full GetAppReviewsResponse structure", () => {
@@ -85,24 +93,7 @@ describe("Steam Reviews Schema Validation", () => {
           total_negative: 10,
           total_reviews: 160,
         },
-        reviews: [
-          {
-            recommendationid: "1",
-            author: { steamid: "100", playtime_forever: 10, playtime_at_review: 5 },
-            language: "english",
-            review: "Nice",
-            timestamp_created: 1700000000,
-            timestamp_updated: 1700000000,
-            voted_up: true,
-            votes_up: 2,
-            votes_funny: 0,
-            weighted_vote_score: 0.5,
-            comment_count: 0,
-            steam_purchase: true,
-            received_for_free: false,
-            written_during_early_access: false,
-          },
-        ],
+        reviews: [makeReview({ recommendationid: "1" })],
         cursor: "cursor_page_2",
         total_matching: 160,
       },
@@ -115,21 +106,18 @@ describe("Steam Reviews Schema Validation", () => {
   });
 
   test("preserves unknown fields from Steam API via looseObject", () => {
-    const rawReview = {
+    const rawReview = makeReview({
       recommendationid: "555",
       author: {
         steamid: "777",
         playtime_forever: 60,
+        playtime_last_two_weeks: 0,
         playtime_at_review: 30,
+        last_played: 1700000000,
         new_author_badge: "veteran",
       },
-      language: "english",
-      review: "Good stuff",
-      timestamp_created: 1700000000,
-      timestamp_updated: 1700000000,
-      voted_up: true,
       future_valve_field: { tier: "gold" },
-    };
+    });
 
     const parsed = reviewSchema.parse(rawReview) as Record<string, unknown>;
     expect(parsed.future_valve_field).toEqual({ tier: "gold" });
@@ -191,38 +179,8 @@ describe("SteamReviewsClient Pagination Logic", () => {
           JSON.stringify({
             response: {
               reviews: [
-                {
-                  recommendationid: "rev-1",
-                  author: { steamid: "user-1", playtime_forever: 120, playtime_at_review: 60 },
-                  language: "english",
-                  review: "Review 1",
-                  timestamp_created: 1700000001,
-                  timestamp_updated: 1700000001,
-                  voted_up: true,
-                  votes_up: 5,
-                  votes_funny: 0,
-                  weighted_vote_score: 0.5,
-                  comment_count: 0,
-                  steam_purchase: true,
-                  received_for_free: false,
-                  written_during_early_access: false,
-                },
-                {
-                  recommendationid: "rev-2",
-                  author: { steamid: "user-2", playtime_forever: 80, playtime_at_review: 40 },
-                  language: "english",
-                  review: "Review 2",
-                  timestamp_created: 1700000002,
-                  timestamp_updated: 1700000002,
-                  voted_up: false,
-                  votes_up: 1,
-                  votes_funny: 2,
-                  weighted_vote_score: 0.3,
-                  comment_count: 1,
-                  steam_purchase: true,
-                  received_for_free: false,
-                  written_during_early_access: false,
-                },
+                makeReview({ recommendationid: "rev-1", timestamp_created: 1700000001, timestamp_updated: 1700000001 }),
+                makeReview({ recommendationid: "rev-2", voted_up: false, timestamp_created: 1700000002, timestamp_updated: 1700000002 }),
               ],
               cursor: "cursor_page_2",
               total_matching: 3,
@@ -237,22 +195,7 @@ describe("SteamReviewsClient Pagination Logic", () => {
           JSON.stringify({
             response: {
               reviews: [
-                {
-                  recommendationid: "rev-3",
-                  author: { steamid: "user-3", playtime_forever: 200, playtime_at_review: 150 },
-                  language: "english",
-                  review: "Review 3",
-                  timestamp_created: 1700000003,
-                  timestamp_updated: 1700000003,
-                  voted_up: true,
-                  votes_up: 10,
-                  votes_funny: 0,
-                  weighted_vote_score: 0.8,
-                  comment_count: 0,
-                  steam_purchase: true,
-                  received_for_free: false,
-                  written_during_early_access: false,
-                },
+                makeReview({ recommendationid: "rev-3", timestamp_created: 1700000003, timestamp_updated: 1700000003 }),
               ],
               cursor: "cursor_page_3",
               total_matching: 3,
@@ -307,22 +250,7 @@ describe("SteamReviewsClient Pagination Logic", () => {
         JSON.stringify({
           response: {
             reviews: [
-              {
-                recommendationid: "loop-1",
-                author: { steamid: "user-1", playtime_forever: 10, playtime_at_review: 5 },
-                language: "english",
-                review: "Repeated review",
-                timestamp_created: 1700000001,
-                timestamp_updated: 1700000001,
-                voted_up: true,
-                votes_up: 0,
-                votes_funny: 0,
-                weighted_vote_score: 0,
-                comment_count: 0,
-                steam_purchase: true,
-                received_for_free: false,
-                written_during_early_access: false,
-              },
+              makeReview({ recommendationid: "loop-1", review: "Repeated review" }),
             ],
             // Cursor never advances
             cursor: "static_cursor",
@@ -368,16 +296,7 @@ describe("SteamReviewsClient Pagination Logic", () => {
           JSON.stringify({
             response: {
               reviews: [
-                {
-                  recommendationid: "ok-1",
-                  author: { steamid: "user-1", playtime_forever: 50, playtime_at_review: 50 },
-                  language: "english",
-                  review: "Valid review",
-                  timestamp_created: 1700000010,
-                  timestamp_updated: 1700000010,
-                  voted_up: true,
-                  extra_flag: "kept",
-                },
+                makeReview({ recommendationid: "ok-1", extra_flag: "kept" }),
                 {
                   recommendationid: "weird-2",
                   author: null,
@@ -396,15 +315,7 @@ describe("SteamReviewsClient Pagination Logic", () => {
         JSON.stringify({
           response: {
             reviews: [
-              {
-                recommendationid: "ok-3",
-                author: { steamid: "user-3", playtime_forever: 10, playtime_at_review: 10 },
-                language: "english",
-                review: "Second page review",
-                timestamp_created: 1700000001,
-                timestamp_updated: 1700000001,
-                voted_up: false,
-              },
+              makeReview({ recommendationid: "ok-3", voted_up: false }),
             ],
             cursor: "cursor_3",
             total_matching: 10,
@@ -473,15 +384,7 @@ describe("SteamReviewsClient Pagination Logic", () => {
           JSON.stringify({
             response: {
               reviews: [
-                {
-                  recommendationid: "valid-1",
-                  author: { steamid: "u1", playtime_forever: 10, playtime_at_review: 10 },
-                  language: "english",
-                  review: "Good",
-                  timestamp_created: 1700000002,
-                  timestamp_updated: 1700000002,
-                  voted_up: true,
-                },
+                makeReview({ recommendationid: "valid-1" }),
                 {
                   recommendationid: "malformed-1",
                   author: null,
@@ -500,15 +403,7 @@ describe("SteamReviewsClient Pagination Logic", () => {
         JSON.stringify({
           response: {
             reviews: [
-              {
-                recommendationid: "valid-2",
-                author: { steamid: "u2", playtime_forever: 20, playtime_at_review: 20 },
-                language: "english",
-                review: "Also good",
-                timestamp_created: 1700000001,
-                timestamp_updated: 1700000001,
-                voted_up: true,
-              },
+              makeReview({ recommendationid: "valid-2" }),
             ],
             cursor: "cursor_4",
             total_matching: 4,

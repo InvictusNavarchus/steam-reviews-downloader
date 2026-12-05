@@ -5,149 +5,77 @@ import type {
   EUserReviewsReviewType,
 } from "./enums.ts";
 
-/**
- * Coerce a value that could be returned as a string or number into a string.
- * Useful for 64-bit SteamIDs and recommendation IDs.
- */
-const stringOrNumberToString = z
-  .union([z.string(), z.number()])
-  .transform((val) => String(val));
+const nonNegativeInt = z.number().int().nonnegative();
 
-const nonBlankId = stringOrNumberToString.refine(
-  (val) => val.trim().length > 0,
-  "ID must not be blank"
-);
-
-const nullableNonNegativeIntWithDefault = (fallback: number) =>
-  z
-    .number()
-    .int()
-    .nonnegative()
-    .nullish()
-    .transform((val) => val ?? fallback);
-
-const optionalNullableNonNegativeInt = z
-  .number()
-  .int()
-  .nonnegative()
-  .nullish()
-  .transform((val) => val ?? undefined)
-  .optional();
-
-const optionalNullableInt = z
-  .number()
-  .int()
-  .nullish()
-  .transform((val) => val ?? undefined)
-  .optional();
-
-const optionalNullableString = z
+const nonBlankId = z
   .string()
-  .nullish()
-  .transform((val) => val ?? undefined)
-  .optional();
-
-const nullableBoolWithDefault = (fallback: boolean) =>
-  z
-    .boolean()
-    .nullish()
-    .transform((val) => val ?? fallback);
+  .refine((val) => val.trim().length > 0, "ID must not be blank");
 
 export const authorSchema = z.looseObject({
-  steamid: stringOrNumberToString,
-  num_reviews: optionalNullableNonNegativeInt,
-  playtime_forever: nullableNonNegativeIntWithDefault(0),
-  playtime_last_two_weeks: nullableNonNegativeIntWithDefault(0),
-  playtime_at_review: nullableNonNegativeIntWithDefault(0),
-  deck_playtime_at_review: nullableNonNegativeIntWithDefault(0),
-  last_played: nullableNonNegativeIntWithDefault(0),
+  steamid: nonBlankId,
+  num_reviews: nonNegativeInt.optional(),
+  playtime_forever: nonNegativeInt,
+  playtime_last_two_weeks: nonNegativeInt,
+  playtime_at_review: nonNegativeInt.optional(),
+  deck_playtime_at_review: nonNegativeInt.optional(),
+  last_played: nonNegativeInt,
 });
 
 export const hardwareSchema = z.looseObject({
-  os: optionalNullableString,
-  cpu_name: optionalNullableString,
-  adapter_description: optionalNullableString,
-  system_ram: z
-    .union([z.number(), z.string()])
-    .nullish()
-    .transform((val) => val ?? undefined)
-    .optional(),
-  vram_size: z
-    .union([z.number(), z.string()])
-    .nullish()
-    .transform((val) => val ?? undefined)
-    .optional(),
+  os: z.string().optional(),
+  cpu_name: z.string().optional(),
+  adapter_description: z.string().optional(),
+  system_ram: z.union([z.number(), z.string()]).optional(),
+  vram_size: z.union([z.number(), z.string()]).optional(),
 });
 
 export const reviewSchema = z.looseObject({
   recommendationid: nonBlankId,
   author: authorSchema,
-  language: z
-    .string()
-    .nullish()
-    .transform((val) => val ?? ""),
-  review: z
-    .string()
-    .nullish()
-    .transform((val) => val ?? ""),
+  language: z.string(),
+  review: z.string(),
   timestamp_created: z.number().int(),
   timestamp_updated: z.number().int(),
   voted_up: z.boolean(),
-  votes_up: nullableNonNegativeIntWithDefault(0),
-  votes_funny: nullableNonNegativeIntWithDefault(0),
-  weighted_vote_score: z
-    .union([
-      z.number(),
-      z.string().transform((val) => (val === "" ? 0 : Number(val))),
-    ])
-    .nullish()
-    .transform((val) => (val !== undefined && val !== null && !Number.isNaN(val) ? val : 0)),
-  comment_count: nullableNonNegativeIntWithDefault(0),
-  steam_purchase: nullableBoolWithDefault(false),
-  received_for_free: nullableBoolWithDefault(false),
-  written_during_early_access: nullableBoolWithDefault(false),
-  developer_response: optionalNullableString,
-  timestamp_dev_responded: optionalNullableInt,
-  primarily_steam_deck: nullableBoolWithDefault(false),
-  refunded: nullableBoolWithDefault(false),
-  hardware: hardwareSchema
-    .nullish()
-    .transform((val) => val ?? undefined)
-    .optional(),
+  votes_up: nonNegativeInt,
+  votes_funny: nonNegativeInt,
+  weighted_vote_score: z.number().finite(),
+  comment_count: nonNegativeInt,
+  steam_purchase: z.boolean(),
+  received_for_free: z.boolean(),
+  written_during_early_access: z.boolean(),
+  developer_response: z.string().optional(),
+  timestamp_dev_responded: z.number().int().optional(),
+  primarily_steam_deck: z.boolean(),
+  refunded: z.boolean(),
+  hardware: hardwareSchema.optional(),
 });
 
 export const querySummarySchema = z.looseObject({
-  num_reviews: nullableNonNegativeIntWithDefault(0),
-  review_score: optionalNullableInt,
-  review_score_desc: optionalNullableString,
-  total_positive: optionalNullableNonNegativeInt,
-  total_negative: optionalNullableNonNegativeInt,
-  total_reviews: optionalNullableNonNegativeInt,
+  num_reviews: nonNegativeInt.optional(),
+  review_score: z.number().int().optional(),
+  review_score_desc: z.string().optional(),
+  total_positive: nonNegativeInt.optional(),
+  total_negative: nonNegativeInt.optional(),
+  total_reviews: nonNegativeInt.optional(),
+});
+
+const responseEnvelopeBase = z.looseObject({
+  query_summary: querySummarySchema.optional(),
+  cursor: z.string().optional(),
+  day_range_used: z.number().int().optional(),
+  total_matching: z.number().int().optional(),
 });
 
 export const getAppReviewsResponseSchema = z.looseObject({
-  response: z.looseObject({
-    query_summary: querySummarySchema
-      .nullish()
-      .transform((val) => val ?? undefined)
-      .optional(),
+  response: responseEnvelopeBase.extend({
     reviews: z.array(reviewSchema).default([]),
-    cursor: optionalNullableString,
-    day_range_used: optionalNullableInt,
-    total_matching: optionalNullableInt,
   }),
 });
 
 export const rawGetAppReviewsResponseSchema = z.looseObject({
-  response: z.looseObject({
-    query_summary: querySummarySchema
-      .nullish()
-      .transform((val) => val ?? undefined)
-      .optional(),
+  response: responseEnvelopeBase.extend({
     reviews: z.array(z.unknown()).default([]),
-    cursor: optionalNullableString,
-    day_range_used: optionalNullableInt,
-    total_matching: optionalNullableInt,
   }),
 });
 
