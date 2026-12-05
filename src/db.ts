@@ -923,15 +923,3 @@ export class ReviewsDatabase implements Disposable {
     this.close();
   }
 }
-
-/**
- * Infers a Steam App ID from common filenames like `reviews-751780.ndjson` or `reviews-751780.json`.
- */
-export function inferAppIdFromPath(filePath: string): number | undefined {
-  const match = /(?:^|[/\\])reviews-(\d+)\.(?:ndjson|json|txt)$/i.exec(filePath);
-  if (!match?.[1]) {
-    return undefined;
-  }
-  const appid = Number(match[1]);
-  return Number.isSafeInteger(appid) && appid > 0 ? appid : undefined;
-}

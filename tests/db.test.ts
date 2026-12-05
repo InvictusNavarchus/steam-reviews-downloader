@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
   buildQuerySignature,
-  inferAppIdFromPath,
   ReviewsDatabase,
   type ScrapeQueryKey,
 } from "../src/db.ts";
@@ -251,7 +250,7 @@ describe("ReviewsDatabase", () => {
     });
   });
 
-  test("canonicalizes query signatures and infers appid from standard filenames", () => {
+  test("canonicalizes query signatures", () => {
     const sig1 = buildQuerySignature({
       filter: "recent",
       languages: ["schinese", "English"],
@@ -265,10 +264,6 @@ describe("ReviewsDatabase", () => {
       purchaseType: "steam",
     });
     expect(sig1).toBe(sig2);
-
-    expect(inferAppIdFromPath("reviews-751780.ndjson")).toBe(751780);
-    expect(inferAppIdFromPath("/tmp/data/reviews-690040.json")).toBe(690040);
-    expect(inferAppIdFromPath("custom-export.ndjson")).toBeUndefined();
   });
 
   test("preserves newer stored review when an older copy is upserted, while allowing equal-timestamp metadata updates", () => {

@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import type { CAC } from "cac";
-import { inferAppIdFromPath, ReviewsDatabase } from "../db.ts";
+import { ReviewsDatabase } from "../db.ts";
 import { type Review, reviewSchema } from "../review-schema.ts";
 import { type DatabaseOptions, parseAppId, readTextOption } from "./args.ts";
 
@@ -36,6 +36,18 @@ export interface ImportCommandSummary {
   updated: number;
   unchanged: number;
   skipped: number;
+}
+
+/**
+ * Infers a Steam App ID from common filenames like `reviews-751780.ndjson` or `reviews-751780.json`.
+ */
+export function inferAppIdFromPath(filePath: string): number | undefined {
+  const match = /(?:^|[/\\])reviews-(\d+)\.(?:ndjson|json|txt)$/i.exec(filePath);
+  if (!match?.[1]) {
+    return undefined;
+  }
+  const appid = Number(match[1]);
+  return Number.isSafeInteger(appid) && appid > 0 ? appid : undefined;
 }
 
 function extractRowAppId(raw: Record<string, unknown>): number | undefined {

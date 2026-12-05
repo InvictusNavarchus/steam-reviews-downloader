@@ -7,7 +7,7 @@ import { SteamReviewsClient } from "../src/client.ts";
 import { parseNonNegativeInt } from "../src/cli/args.ts";
 import { runExport } from "../src/cli/export.ts";
 import { runFetch } from "../src/cli/fetch.ts";
-import { runImport } from "../src/cli/import.ts";
+import { inferAppIdFromPath, runImport } from "../src/cli/import.ts";
 import { formatEpochDate, runStats } from "../src/cli/stats.ts";
 import { ReviewsDatabase, type ScrapeQueryKey } from "../src/db.ts";
 import type { Review } from "../src/review-schema.ts";
@@ -880,5 +880,9 @@ describe("SQLite CLI Pipeline", () => {
     expect(formatEpochDate(1700000000)).toBe("2023-11-14");
     expect(formatEpochDate(null)).toBe("-");
     expect(formatEpochDate(8640000000001)).toBe("-");
+
+    expect(inferAppIdFromPath("reviews-751780.ndjson")).toBe(751780);
+    expect(inferAppIdFromPath("/tmp/data/reviews-690040.json")).toBe(690040);
+    expect(inferAppIdFromPath("custom-export.ndjson")).toBeUndefined();
   });
 });
