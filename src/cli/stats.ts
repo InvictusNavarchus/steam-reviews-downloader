@@ -4,10 +4,16 @@ import { stringWidth, stripANSI } from "bun";
 import { resolve } from "node:path";
 import type { CAC } from "cac";
 import { fetchAppName } from "../app-metadata.ts";
-import { type DatabaseOptions, parseAppId, readTextOption } from "./args.ts";
+import { type DatabaseOptions, parseAppId, readBooleanFlag, readTextOption } from "./args.ts";
 import { openSourceDatabase } from "./source-db.ts";
 
 interface StatsCliOptions extends DatabaseOptions {
+  backfillAppNames?: unknown;
+}
+
+export interface StatsCommandOptions {
+  dbPath: string;
+  appid?: number;
   backfillAppNames?: boolean;
 }
 
@@ -68,8 +74,9 @@ export function registerStatsCommand(cli: CAC): void {
 async function handleStatsCli(values: StatsCliOptions): Promise<void> {
   const dbPath = resolve(readTextOption(values.db, "--db"));
   const appid = values.appid === undefined ? undefined : parseAppId(values.appid);
+  const backfillAppNames = readBooleanFlag(values.backfillAppNames, "--backfill-app-names");
 
-  await runStats({ dbPath, appid, backfillAppNames: values.backfillAppNames });
+  await runStats({ dbPath, appid, backfillAppNames });
 }
 
 export function formatEpochDate(epoch: number | null): string {
@@ -78,11 +85,7 @@ export function formatEpochDate(epoch: number | null): string {
   return Number.isNaN(date.getTime()) ? "-" : date.toISOString().slice(0, 10);
 }
 
-export async function runStats(options: {
-  dbPath: string;
-  appid?: number;
-  backfillAppNames?: boolean;
-}): Promise<void> {
+export async function runStats(options: StatsCommandOptions): Promise<void> {
   using db = openSourceDatabase(options.dbPath);
   const stats = db.getAppStats(options.appid);
 

@@ -1,0 +1,72 @@
+import { z } from "zod";
+
+const nonNegativeInt = z.number().int().nonnegative();
+
+const nonBlankId = z
+  .string()
+  .refine((val) => val.trim().length > 0, "ID must not be blank");
+
+export const authorSchema = z.looseObject({
+  steamid: nonBlankId,
+  num_reviews: nonNegativeInt.optional(),
+  playtime_forever: nonNegativeInt,
+  playtime_last_two_weeks: nonNegativeInt,
+  playtime_at_review: nonNegativeInt.optional(),
+  deck_playtime_at_review: nonNegativeInt.optional(),
+  last_played: nonNegativeInt,
+});
+
+export const hardwareSchema = z.looseObject({
+  os: z.string().optional(),
+  cpu_name: z.string().optional(),
+  adapter_description: z.string().optional(),
+  system_ram: z.union([z.number(), z.string()]).optional(),
+  vram_size: z.union([z.number(), z.string()]).optional(),
+});
+
+export const reviewSchema = z.looseObject({
+  recommendationid: nonBlankId,
+  author: authorSchema,
+  language: z.string(),
+  review: z.string(),
+  timestamp_created: z.number().int(),
+  timestamp_updated: z.number().int(),
+  voted_up: z.boolean(),
+  votes_up: nonNegativeInt,
+  votes_funny: nonNegativeInt,
+  weighted_vote_score: z.number().finite(),
+  comment_count: nonNegativeInt,
+  steam_purchase: z.boolean(),
+  received_for_free: z.boolean(),
+  written_during_early_access: z.boolean(),
+  developer_response: z.string().optional(),
+  timestamp_dev_responded: z.number().int().optional(),
+  primarily_steam_deck: z.boolean(),
+  refunded: z.boolean(),
+  hardware: hardwareSchema.optional(),
+});
+
+export const querySummarySchema = z.looseObject({
+  num_reviews: nonNegativeInt.optional(),
+  review_score: z.number().int().optional(),
+  review_score_desc: z.string().optional(),
+  total_positive: nonNegativeInt.optional(),
+  total_negative: nonNegativeInt.optional(),
+  total_reviews: nonNegativeInt.optional(),
+});
+
+export const getAppReviewsResponseSchema = z.looseObject({
+  response: z.looseObject({
+    query_summary: querySummarySchema.optional(),
+    reviews: z.array(reviewSchema).default([]),
+    cursor: z.string().optional(),
+    day_range_used: z.number().int().optional(),
+    total_matching: z.number().int().optional(),
+  }),
+});
+
+export type Author = z.infer<typeof authorSchema>;
+export type Hardware = z.infer<typeof hardwareSchema>;
+export type Review = z.infer<typeof reviewSchema>;
+export type QuerySummary = z.infer<typeof querySummarySchema>;
+export type GetAppReviewsResponse = z.infer<typeof getAppReviewsResponseSchema>;

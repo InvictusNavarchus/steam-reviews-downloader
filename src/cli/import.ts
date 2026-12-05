@@ -1,9 +1,8 @@
 import { resolve } from "node:path";
 import type { CAC } from "cac";
-import { parseReviewRecord } from "../client.ts";
-import { inferAppIdFromPath, ReviewsDatabase } from "../db.ts";
-import type { ReviewRecord } from "../types.ts";
-import { type DatabaseOptions, parseAppId, readTextOption } from "./args.ts";
+import { ReviewsDatabase } from "../db.ts";
+import { type Review, reviewSchema } from "../review-schema.ts";
+import { type DatabaseOptions, parseAppId, readTextOption, tryParseAppId } from "./args.ts";
 
 const IMPORT_BATCH_SIZE = 1000;
 
@@ -13,12 +12,9 @@ export function registerImportCommand(cli: CAC): void {
     .action(handleImportCli);
 }
 
-async function handleImportCli(rawFile: string, values: DatabaseOptions): Promise<void> {
-  if (!rawFile) {
-    throw new Error("Input file path is required for 'import'.");
-  }
-
-  const inputPath = resolve(process.cwd(), rawFile);
+async function handleImportCli(rawFile: unknown, values: DatabaseOptions): Promise<void> {
+  const filePath = readTextOption(rawFile, "Input file path");
+  const inputPath = resolve(process.cwd(), filePath);
   const appid = values.appid === undefined ? undefined : parseAppId(values.appid);
 
   const dbPath = resolve(readTextOption(values.db, "--db"));
@@ -39,18 +35,15 @@ export interface ImportCommandSummary {
   skipped: number;
 }
 
-function extractRowAppId(raw: Record<string, unknown>): number | undefined {
-  const value = raw.appid;
-  if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) {
-    return value;
+/**
+ * Infers a Steam App ID from common filenames like `reviews-751780.ndjson` or `reviews-751780.json`.
+ */
+export function inferAppIdFromPath(filePath: string): number | undefined {
+  const match = /(?:^|[/\\])reviews-(\d+)\.(?:ndjson|json|txt)$/i.exec(filePath);
+  if (!match?.[1]) {
+    return undefined;
   }
-  if (typeof value === "string" && /^\d+$/.test(value)) {
-    const parsed = Number(value);
-    if (Number.isSafeInteger(parsed) && parsed > 0) {
-      return parsed;
-    }
-  }
-  return undefined;
+  return tryParseAppId(match[1]);
 }
 
 export async function runImport(
@@ -69,7 +62,9 @@ export async function runImport(
   let updated = 0;
   let unchanged = 0;
   let skipped = 0;
-  const batchesByApp = new Map<number, ReviewRecord[]>();
+  let schemaSkipped = 0;
+  let firstSchemaError: string | undefined;
+  const batchesByApp = new Map<number, Review[]>();
   let bufferedCount = 0;
 
   const flushBatches = () => {
@@ -86,25 +81,33 @@ export async function runImport(
   };
 
   const pushRawItem = (item: unknown) => {
-    const record = parseReviewRecord(item);
-    if (!record) {
+    const parsed = reviewSchema.safeParse(item);
+    if (!parsed.success) {
       skipped++;
+      schemaSkipped++;
+      if (firstSchemaError === undefined) {
+        const [issue] = parsed.error.issues;
+        firstSchemaError = issue
+          ? `${issue.path.join(".") || "(root)"}: ${issue.message}`
+          : "invalid review object";
+      }
       return;
     }
 
-    const embeddedAppId = extractRowAppId(record.raw);
-    if (Object.hasOwn(record.raw, "appid") && embeddedAppId === undefined) {
-      throw new Error(`Invalid embedded App ID for review ${record.recommendationid}.`);
+    const review = parsed.data;
+    const embeddedAppId = tryParseAppId(review.appid);
+    if (Object.hasOwn(review, "appid") && embeddedAppId === undefined) {
+      throw new Error(`Invalid embedded App ID for review ${review.recommendationid}.`);
     }
     if (options.appid !== undefined && embeddedAppId !== undefined && options.appid !== embeddedAppId) {
       throw new Error(
-        `--appid ${options.appid} conflicts with embedded App ID ${embeddedAppId} for review ${record.recommendationid}.`
+        `--appid ${options.appid} conflicts with embedded App ID ${embeddedAppId} for review ${review.recommendationid}.`
       );
     }
     const rowAppId = embeddedAppId ?? options.appid ?? inferredAppId;
     if (rowAppId === undefined) {
       throw new Error(
-        `Missing appid for review ${record.recommendationid}. Pass --appid <number> or use a reviews-<appid>.<ext> filename.`
+        `Missing appid for review ${review.recommendationid}. Pass --appid <number> or use a reviews-<appid>.<ext> filename.`
       );
     }
 
@@ -114,7 +117,7 @@ export async function runImport(
       list = [];
       batchesByApp.set(rowAppId, list);
     }
-    list.push(record);
+    list.push(review);
     bufferedCount++;
 
     if (bufferedCount >= IMPORT_BATCH_SIZE) {
@@ -181,6 +184,11 @@ export async function runImport(
   console.log(
     `Imported ${totalParsed} reviews (${targetLabel}) into ${options.dbPath} in ${elapsedSeconds}s (+${inserted} new, ~${updated} updated, =${unchanged} existing, ${skipped} skipped)`
   );
+  if (firstSchemaError !== undefined) {
+    console.warn(
+      `Warning: skipped ${schemaSkipped} schema-invalid review${schemaSkipped === 1 ? "" : "s"} (first error: ${firstSchemaError}).`
+    );
+  }
 
   return { totalParsed, inserted, updated, unchanged, skipped };
 }

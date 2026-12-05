@@ -2,11 +2,15 @@ import { lstatSync } from "node:fs";
 import { link, mkdtemp, realpath, rename, rm } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import type { CAC } from "cac";
+import type { ReviewType } from "../filters.ts";
 import {
   type DatabaseOptions,
+  type ExportFormat,
   parseAppId,
+  parseExportFormat,
   parseNonNegativeInt,
   parseReviewType,
+  readBooleanFlag,
   readTextOption,
 } from "./args.ts";
 import { openSourceDatabase } from "./source-db.ts";
@@ -14,7 +18,7 @@ import { openSourceDatabase } from "./source-db.ts";
 interface ExportCliOptions extends DatabaseOptions {
   format?: unknown;
   output?: unknown;
-  overwrite?: boolean;
+  overwrite?: unknown;
   language: unknown;
   reviewType: unknown;
   limit: unknown;
@@ -33,7 +37,7 @@ export function registerExportCommand(cli: CAC): void {
 }
 
 async function handleExportCli(
-  positionalAppid: string | number | undefined,
+  positionalAppid: unknown,
   values: ExportCliOptions
 ): Promise<void> {
   if (values.appid !== undefined && positionalAppid !== undefined) {
@@ -44,15 +48,15 @@ async function handleExportCli(
   const dbPath = resolve(readTextOption(values.db, "--db"));
   const output = values.output === undefined ? undefined : readTextOption(values.output, "--output");
   const extension = output === undefined ? "" : extname(output).toLowerCase();
-  const inferredFormat = extension === ".json" ? "json" : extension === ".ndjson" ? "ndjson" : undefined;
-  const format = values.format ?? inferredFormat ?? "ndjson";
-  if (format !== "json" && format !== "ndjson") {
-    throw new Error(`Invalid --format '${format}'. Choose ndjson or json.`);
-  }
+  const inferredFormat: ExportFormat | undefined =
+    extension === ".json" ? "json" : extension === ".ndjson" ? "ndjson" : undefined;
+  const format: ExportFormat =
+    values.format !== undefined ? parseExportFormat(values.format) : (inferredFormat ?? "ndjson");
   if (inferredFormat !== undefined && inferredFormat !== format) {
     throw new Error(`--format ${format} conflicts with the ${extension} output extension.`);
   }
-  const reviewTypeInfo = parseReviewType(readTextOption(values.reviewType, "--review-type"));
+  const overwrite = readBooleanFlag(values.overwrite, "--overwrite");
+  const reviewType = parseReviewType(readTextOption(values.reviewType, "--review-type"));
   const limit = parseNonNegativeInt(values.limit, "--limit");
 
   const defaultName =
@@ -63,10 +67,10 @@ async function handleExportCli(
     dbPath,
     outputPath,
     format,
-    overwrite: values.overwrite,
+    overwrite,
     appid,
     language: readTextOption(values.language, "--language"),
-    reviewType: reviewTypeInfo.name,
+    reviewType,
     limit,
   });
 }
@@ -74,11 +78,11 @@ async function handleExportCli(
 export interface ExportCommandOptions {
   dbPath: string;
   outputPath: string;
-  format: "ndjson" | "json";
+  format: ExportFormat;
   overwrite?: boolean;
   appid?: number;
   language?: string;
-  reviewType?: "all" | "positive" | "negative";
+  reviewType?: ReviewType;
   limit?: number;
 }
 

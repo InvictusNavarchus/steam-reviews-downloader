@@ -3,13 +3,16 @@ import type { CAC } from "cac";
 import { fetchAppName } from "../app-metadata.ts";
 import { DEFAULT_DELAY_MS, SteamReviewsClient } from "../client.ts";
 import { ReviewsDatabase, type ScrapeQueryKey } from "../db.ts";
-import { EUserReviewsAppReviewsFilter, EUserReviewsPurchaseType } from "../enums.ts";
-import type { QuerySummary } from "../types.ts";
+import type { PurchaseType, ReviewFilter, ReviewType } from "../filters.ts";
+import type { QuerySummary } from "../review-schema.ts";
 import {
   type DatabaseOptions,
   parseAppId,
   parseNonNegativeInt,
+  parsePurchaseType,
+  parseReviewFilter,
   parseReviewType,
+  readBooleanFlag,
   readTextOption,
 } from "./args.ts";
 
@@ -21,8 +24,8 @@ interface FetchCliOptions extends DatabaseOptions {
   purchaseType: unknown;
   delay: unknown;
   apiKey?: unknown;
-  refresh?: boolean;
-  fresh?: boolean;
+  refresh?: unknown;
+  fresh?: unknown;
 }
 
 export function registerFetchCommand(cli: CAC): void {
@@ -42,7 +45,7 @@ export function registerFetchCommand(cli: CAC): void {
     .action(handleFetchCli);
 }
 
-async function handleFetchCli(positionalAppid: string | undefined, values: FetchCliOptions): Promise<void> {
+async function handleFetchCli(positionalAppid: unknown, values: FetchCliOptions): Promise<void> {
   if (values.appid !== undefined && positionalAppid !== undefined) {
     throw new Error("Pass the Steam App ID either as a positional argument or with --appid.");
   }
@@ -50,13 +53,15 @@ async function handleFetchCli(positionalAppid: string | undefined, values: Fetch
   const limit = parseNonNegativeInt(values.limit, "--limit");
   const delayMs = parseNonNegativeInt(values.delay, "--delay");
   const dbPath = resolve(readTextOption(values.db, "--db"));
-  const filterInfo = parseFilter(readTextOption(values.filter, "--filter"));
-  const reviewTypeInfo = parseReviewType(readTextOption(values.reviewType, "--review-type"));
-  const purchaseTypeInfo = parsePurchaseType(readTextOption(values.purchaseType, "--purchase-type"));
+  const filter = parseReviewFilter(readTextOption(values.filter, "--filter"));
+  const reviewType = parseReviewType(readTextOption(values.reviewType, "--review-type"));
+  const purchaseType = parsePurchaseType(readTextOption(values.purchaseType, "--purchase-type"));
   const languages = [readTextOption(values.language, "--language")];
   const apiKey = values.apiKey === undefined
     ? process.env.STEAM_API_KEY
     : readTextOption(values.apiKey, "--api-key");
+  const refresh = readBooleanFlag(values.refresh, "--refresh");
+  const fresh = readBooleanFlag(values.fresh, "--fresh");
 
   const controller = new AbortController();
   let sigCount = 0;
@@ -80,14 +85,14 @@ async function handleFetchCli(positionalAppid: string | undefined, values: Fetch
       appid,
       dbPath,
       limit,
-      filter: filterInfo.name,
+      filter,
       languages,
-      reviewType: reviewTypeInfo.name,
-      purchaseType: purchaseTypeInfo.name,
+      reviewType,
+      purchaseType,
       delayMs,
       apiKey,
-      refresh: values.refresh ?? false,
-      fresh: values.fresh ?? false,
+      refresh,
+      fresh,
       signal: controller.signal,
     });
   } finally {
@@ -96,48 +101,14 @@ async function handleFetchCli(positionalAppid: string | undefined, values: Fetch
   }
 }
 
-function parseFilter(filterStr: string): {
-  name: "recent" | "helpful" | "updated" | "funny";
-  enumValue: EUserReviewsAppReviewsFilter;
-} {
-  switch (filterStr.toLowerCase()) {
-    case "helpful":
-      return { name: "helpful", enumValue: EUserReviewsAppReviewsFilter.Helpful };
-    case "updated":
-      return { name: "updated", enumValue: EUserReviewsAppReviewsFilter.Updated };
-    case "funny":
-      return { name: "funny", enumValue: EUserReviewsAppReviewsFilter.Funny };
-    case "recent":
-      return { name: "recent", enumValue: EUserReviewsAppReviewsFilter.Recent };
-    default:
-      throw new Error(`Invalid --filter '${filterStr}'. Choose recent, helpful, updated, or funny.`);
-  }
-}
-
-function parsePurchaseType(typeStr: string): {
-  name: "all" | "steam" | "non_steam";
-  enumValue: EUserReviewsPurchaseType;
-} {
-  switch (typeStr.toLowerCase()) {
-    case "steam":
-      return { name: "steam", enumValue: EUserReviewsPurchaseType.Steam };
-    case "non_steam":
-      return { name: "non_steam", enumValue: EUserReviewsPurchaseType.NonSteamPurchase };
-    case "all":
-      return { name: "all", enumValue: EUserReviewsPurchaseType.All };
-    default:
-      throw new Error(`Invalid --purchase-type '${typeStr}'. Choose all, steam, or non_steam.`);
-  }
-}
-
 export interface FetchCommandOptions {
   appid: number;
   dbPath: string;
   limit: number;
-  filter: "recent" | "helpful" | "updated" | "funny";
+  filter: ReviewFilter;
   languages: string[];
-  reviewType: "all" | "positive" | "negative";
-  purchaseType: "all" | "steam" | "non_steam";
+  reviewType: ReviewType;
+  purchaseType: PurchaseType;
   delayMs: number;
   apiKey?: string;
   refresh: boolean;
@@ -164,21 +135,17 @@ export async function runFetch(
     throw new Error("Cannot combine --refresh and --fresh in the same run.");
   }
 
-  const filterInfo = parseFilter(options.filter);
-  const reviewTypeInfo = parseReviewType(options.reviewType);
-  const purchaseTypeInfo = parsePurchaseType(options.purchaseType);
-
-  if (options.refresh && filterInfo.name !== "recent" && filterInfo.name !== "updated") {
+  if (options.refresh && options.filter !== "recent" && options.filter !== "updated") {
     throw new Error(
-      `--refresh is only supported with chronological filters ('recent' or 'updated'), got '${filterInfo.name}'.`
+      `--refresh is only supported with chronological filters ('recent' or 'updated'), got '${options.filter}'.`
     );
   }
 
   const queryKey: ScrapeQueryKey = {
-    filter: filterInfo.name,
+    filter: options.filter,
     languages: options.languages,
-    reviewType: reviewTypeInfo.name,
-    purchaseType: purchaseTypeInfo.name,
+    reviewType: options.reviewType,
+    purchaseType: options.purchaseType,
   };
 
   using db = new ReviewsDatabase(options.dbPath);
@@ -199,7 +166,7 @@ export async function runFetch(
     if (existingState.status === "completed") {
       const totalInDb = db.countReviews(options.appid);
       console.log(
-        `Scrape for App ID ${options.appid} (${filterInfo.name}, ${options.languages.join(",")}) is already marked completed (${totalInDb} reviews in DB).`
+        `Scrape for App ID ${options.appid} (${options.filter}, ${options.languages.join(",")}) is already marked completed (${totalInDb} reviews in DB).`
       );
       console.log(
         "Use --refresh to fetch newest reviews, or --fresh to restart from page 1."
@@ -239,7 +206,7 @@ export async function runFetch(
   console.log(
     `  Target limit:  ${options.limit === 0 ? "Unlimited (all reviews)" : options.limit}`
   );
-  console.log(`  Filter:        ${filterInfo.name}`);
+  console.log(`  Filter:        ${options.filter}`);
   console.log(`  Language:      ${options.languages.join(", ")}`);
   console.log(`  Request delay: ${options.delayMs}ms`);
   console.log("--------------------------------------------------");
@@ -263,10 +230,10 @@ export async function runFetch(
     limit: options.limit,
     delayMs: options.delayMs,
     initialCursor,
-    filter: filterInfo.enumValue,
+    filter: options.filter,
     languages: options.languages,
-    review_type: reviewTypeInfo.enumValue,
-    purchase_type: purchaseTypeInfo.enumValue,
+    review_type: options.reviewType,
+    purchase_type: options.purchaseType,
     signal: options.signal,
   })) {
     pagesFetched++;
@@ -316,7 +283,7 @@ export async function runFetch(
 
     if (options.refresh && page.reviews.length > 0) {
       const reachedSeenBoundary =
-        filterInfo.name === "recent"
+        options.filter === "recent"
           ? batchResult.inserted === 0
           : batchResult.inserted === 0 && batchResult.updatedTimestampCount === 0;
 

@@ -4,12 +4,18 @@ import { mkdtempSync, readdirSync, rmSync, symlinkSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { SteamReviewsClient } from "../src/client.ts";
-import { parseNonNegativeInt } from "../src/cli/args.ts";
+import {
+  parseExportFormat,
+  parseNonNegativeInt,
+  readBooleanFlag,
+  tryParseAppId,
+} from "../src/cli/args.ts";
 import { runExport } from "../src/cli/export.ts";
 import { runFetch } from "../src/cli/fetch.ts";
-import { runImport } from "../src/cli/import.ts";
+import { inferAppIdFromPath, runImport } from "../src/cli/import.ts";
 import { formatEpochDate, runStats } from "../src/cli/stats.ts";
-import { ReviewsDatabase } from "../src/db.ts";
+import { ReviewsDatabase, type ScrapeQueryKey } from "../src/db.ts";
+import type { Review } from "../src/review-schema.ts";
 
 const tempDirs: string[] = [];
 
@@ -37,7 +43,7 @@ function reviewFixture(
   id: string,
   timestampCreated: number,
   overrides: Record<string, unknown> = {}
-) {
+): Review {
   return {
     recommendationid: id,
     author: {
@@ -149,8 +155,8 @@ describe("SQLite CLI Pipeline", () => {
     const secondReview = reviewFixture("2", 2000);
     {
       using db = new ReviewsDatabase(join(dir, "reviews.sqlite"));
-      db.upsertBatch(101, [{ recommendationid: "1", raw: firstReview }]);
-      db.upsertBatch(202, [{ recommendationid: "2", raw: secondReview }]);
+      db.upsertBatch(101, [firstReview]);
+      db.upsertBatch(202, [secondReview]);
     }
 
     expect(runCli(dir, "export", "101", "--format=json").exitCode).toBe(0);
@@ -180,6 +186,27 @@ describe("SQLite CLI Pipeline", () => {
     expect(db.countReviews(202)).toBe(1);
   });
 
+  test("reports a bounded diagnostic when skipping schema-invalid rows on import", async () => {
+    const dir = createTempDir();
+    const input = "reviews-101.ndjson";
+    const lines = [
+      JSON.stringify(reviewFixture("1", 1000)),
+      JSON.stringify({ ...reviewFixture("2", 2000), weighted_vote_score: "0.5" }),
+      JSON.stringify({ ...reviewFixture("3", 3000), author: null }),
+    ];
+    await Bun.write(join(dir, input), lines.join("\n"));
+
+    const imported = runCli(dir, "import", input);
+    expect(imported.exitCode).toBe(0);
+    const stderr = imported.stderr.toString();
+    expect(stderr).toContain("skipped 2 schema-invalid reviews");
+    expect(stderr).toContain("weighted_vote_score:");
+    expect(stderr.trim().split("\n")).toHaveLength(1);
+
+    using db = new ReviewsDatabase(join(dir, "reviews.sqlite"));
+    expect(db.countReviews(101)).toBe(1);
+  });
+
   test("exports the stored App ID even when legacy raw JSON contains a different one", async () => {
     const dir = createTempDir();
     const dbPath = join(dir, "reviews.sqlite");
@@ -187,7 +214,7 @@ describe("SQLite CLI Pipeline", () => {
     const raw = reviewFixture("1", 1000, { appid: 101 });
     {
       using db = new ReviewsDatabase(dbPath);
-      db.upsertBatch(202, [{ recommendationid: "1", raw }]);
+      db.upsertBatch(202, [raw]);
     }
 
     await runExport({ dbPath, outputPath, format: "json" });
@@ -265,7 +292,7 @@ describe("SQLite CLI Pipeline", () => {
     const outputPath = join(dir, "reviews.json");
     {
       using db = new ReviewsDatabase(dbPath);
-      db.upsertBatch(101, [{ recommendationid: "1", raw: reviewFixture("1", 1000) }]);
+      db.upsertBatch(101, [reviewFixture("1", 1000)]);
     }
     {
       using db = new Database(dbPath);
@@ -283,7 +310,7 @@ describe("SQLite CLI Pipeline", () => {
     {
       using db = new ReviewsDatabase(dbPath);
       for (const appid of [101, 202, 303]) {
-        db.upsertBatch(appid, [{ recommendationid: "1", raw: reviewFixture("1", 1000) }]);
+        db.upsertBatch(appid, [reviewFixture("1", 1000)]);
       }
       db.db.run("DROP TABLE apps");
     }
@@ -322,7 +349,7 @@ describe("SQLite CLI Pipeline", () => {
   test("shows review counts and scrape progress in aligned tables", () => {
     const dir = createTempDir();
     const appid = 4197610;
-    const queryKey = { filter: "recent", languages: ["all"], reviewType: "all", purchaseType: "all" };
+    const queryKey: ScrapeQueryKey = { filter: "recent", languages: ["all"], reviewType: "all", purchaseType: "all" };
     {
       using db = new ReviewsDatabase(join(dir, "reviews.sqlite"));
       db.saveAppName(appid, "図書館 Librarian: Tidy Up the Arcane Library!");
@@ -330,8 +357,8 @@ describe("SQLite CLI Pipeline", () => {
         appid,
         queryKey,
         records: [
-          { recommendationid: "1", raw: reviewFixture("1", 1_777_507_200) },
-          { recommendationid: "2", raw: reviewFixture("2", 1_796_169_600, { voted_up: false }) },
+          reviewFixture("1", 1_777_507_200),
+          reviewFixture("2", 1_796_169_600, { voted_up: false }),
         ],
         status: "completed",
         totalMatching: 32_681,
@@ -488,8 +515,8 @@ describe("SQLite CLI Pipeline", () => {
           purchaseType: "all",
         },
         records: [
-          { recommendationid: "r2", raw: reviewFixture("r2", 200) },
-          { recommendationid: "r1", raw: reviewFixture("r1", 100) },
+          reviewFixture("r2", 200),
+          reviewFixture("r1", 100),
         ],
         status: "completed",
       });
@@ -765,7 +792,7 @@ describe("SQLite CLI Pipeline", () => {
           reviewType: "all",
           purchaseType: "all",
         },
-        records: [{ recommendationid: "r1", raw: reviewFixture("r1", 100) }],
+        records: [reviewFixture("r1", 100)],
         status: "completed",
       });
     }
@@ -876,8 +903,25 @@ describe("SQLite CLI Pipeline", () => {
     expect(() => parseNonNegativeInt("-10", "--delay")).toThrow("non-negative integer");
     expect(() => parseNonNegativeInt("", "--limit")).toThrow("non-negative integer");
 
+    expect(tryParseAppId("3263320")).toBe(3263320);
+    expect(tryParseAppId(3263320)).toBe(3263320);
+    expect(tryParseAppId(0)).toBeUndefined();
+    expect(tryParseAppId("abc")).toBeUndefined();
+
+    expect(readBooleanFlag(undefined, "--overwrite")).toBe(false);
+    expect(readBooleanFlag(true, "--overwrite")).toBe(true);
+    expect(() => readBooleanFlag("yes", "--overwrite")).toThrow("--overwrite does not accept a value");
+
+    expect(parseExportFormat("JSON")).toBe("json");
+    expect(parseExportFormat("ndjson")).toBe("ndjson");
+    expect(() => parseExportFormat(123)).toThrow("Invalid --format");
+
     expect(formatEpochDate(1700000000)).toBe("2023-11-14");
     expect(formatEpochDate(null)).toBe("-");
     expect(formatEpochDate(8640000000001)).toBe("-");
+
+    expect(inferAppIdFromPath("reviews-751780.ndjson")).toBe(751780);
+    expect(inferAppIdFromPath("/tmp/data/reviews-690040.json")).toBe(690040);
+    expect(inferAppIdFromPath("custom-export.ndjson")).toBeUndefined();
   });
 });
