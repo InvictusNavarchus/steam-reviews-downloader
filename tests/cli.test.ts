@@ -4,7 +4,12 @@ import { mkdtempSync, readdirSync, rmSync, symlinkSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { SteamReviewsClient } from "../src/client.ts";
-import { parseNonNegativeInt } from "../src/cli/args.ts";
+import {
+  parseExportFormat,
+  parseNonNegativeInt,
+  readBooleanFlag,
+  tryParseAppId,
+} from "../src/cli/args.ts";
 import { runExport } from "../src/cli/export.ts";
 import { runFetch } from "../src/cli/fetch.ts";
 import { inferAppIdFromPath, runImport } from "../src/cli/import.ts";
@@ -876,6 +881,19 @@ describe("SQLite CLI Pipeline", () => {
     expect(() => parseNonNegativeInt("abc", "--limit")).toThrow("non-negative integer");
     expect(() => parseNonNegativeInt("-10", "--delay")).toThrow("non-negative integer");
     expect(() => parseNonNegativeInt("", "--limit")).toThrow("non-negative integer");
+
+    expect(tryParseAppId("3263320")).toBe(3263320);
+    expect(tryParseAppId(3263320)).toBe(3263320);
+    expect(tryParseAppId(0)).toBeUndefined();
+    expect(tryParseAppId("abc")).toBeUndefined();
+
+    expect(readBooleanFlag(undefined, "--overwrite")).toBe(false);
+    expect(readBooleanFlag(true, "--overwrite")).toBe(true);
+    expect(() => readBooleanFlag("yes", "--overwrite")).toThrow("--overwrite does not accept a value");
+
+    expect(parseExportFormat("JSON")).toBe("json");
+    expect(parseExportFormat("ndjson")).toBe("ndjson");
+    expect(() => parseExportFormat(123)).toThrow("Invalid --format");
 
     expect(formatEpochDate(1700000000)).toBe("2023-11-14");
     expect(formatEpochDate(null)).toBe("-");

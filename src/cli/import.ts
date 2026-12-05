@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import type { CAC } from "cac";
 import { ReviewsDatabase } from "../db.ts";
 import { type Review, reviewSchema } from "../review-schema.ts";
-import { type DatabaseOptions, parseAppId, readTextOption } from "./args.ts";
+import { type DatabaseOptions, parseAppId, readTextOption, tryParseAppId } from "./args.ts";
 
 const IMPORT_BATCH_SIZE = 1000;
 
@@ -12,12 +12,9 @@ export function registerImportCommand(cli: CAC): void {
     .action(handleImportCli);
 }
 
-async function handleImportCli(rawFile: string, values: DatabaseOptions): Promise<void> {
-  if (!rawFile) {
-    throw new Error("Input file path is required for 'import'.");
-  }
-
-  const inputPath = resolve(process.cwd(), rawFile);
+async function handleImportCli(rawFile: unknown, values: DatabaseOptions): Promise<void> {
+  const filePath = readTextOption(rawFile, "Input file path");
+  const inputPath = resolve(process.cwd(), filePath);
   const appid = values.appid === undefined ? undefined : parseAppId(values.appid);
 
   const dbPath = resolve(readTextOption(values.db, "--db"));
@@ -46,22 +43,7 @@ export function inferAppIdFromPath(filePath: string): number | undefined {
   if (!match?.[1]) {
     return undefined;
   }
-  const appid = Number(match[1]);
-  return Number.isSafeInteger(appid) && appid > 0 ? appid : undefined;
-}
-
-function extractRowAppId(raw: Record<string, unknown>): number | undefined {
-  const value = raw.appid;
-  if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) {
-    return value;
-  }
-  if (typeof value === "string" && /^\d+$/.test(value)) {
-    const parsed = Number(value);
-    if (Number.isSafeInteger(parsed) && parsed > 0) {
-      return parsed;
-    }
-  }
-  return undefined;
+  return tryParseAppId(match[1]);
 }
 
 export async function runImport(
@@ -104,7 +86,7 @@ export async function runImport(
     }
 
     const review = parsed.data;
-    const embeddedAppId = extractRowAppId(review);
+    const embeddedAppId = tryParseAppId(review.appid);
     if (Object.hasOwn(review, "appid") && embeddedAppId === undefined) {
       throw new Error(`Invalid embedded App ID for review ${review.recommendationid}.`);
     }

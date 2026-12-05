@@ -19,14 +19,27 @@ export function readTextOption(value: unknown, name: string): string {
   return value;
 }
 
+export function readBooleanFlag(value: unknown, name: string): boolean {
+  if (value === undefined) return false;
+  if (typeof value !== "boolean") {
+    throw new Error(`${name} does not accept a value.`);
+  }
+  return value;
+}
+
 function integerValue(raw: unknown): number {
   if (typeof raw === "number") return raw;
   return typeof raw === "string" && /^\d+$/.test(raw) ? Number(raw) : NaN;
 }
 
-export function parseAppId(raw: unknown): number {
+export function tryParseAppId(raw: unknown): number | undefined {
   const value = integerValue(raw);
-  if (!Number.isSafeInteger(value) || value <= 0) {
+  return Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
+
+export function parseAppId(raw: unknown): number {
+  const value = tryParseAppId(raw);
+  if (value === undefined) {
     throw new Error("A valid positive integer Steam App ID is required.");
   }
   return value;
@@ -55,6 +68,19 @@ function parseChoice<T extends string>(
       ? `${keys.slice(0, -1).join(", ")}, or ${keys.at(-1)}`
       : keys.join(" or ");
   throw new Error(`Invalid ${flag} '${raw}'. Choose ${list}.`);
+}
+
+const EXPORT_FORMATS = {
+  ndjson: true,
+  json: true,
+} as const;
+export type ExportFormat = keyof typeof EXPORT_FORMATS;
+
+export function parseExportFormat(raw: unknown): ExportFormat {
+  if (typeof raw === "string") {
+    return parseChoice(raw, "--format", EXPORT_FORMATS);
+  }
+  throw new Error(`Invalid --format '${raw}'. Choose ndjson or json.`);
 }
 
 export function parseReviewFilter(raw: string): ReviewFilter {

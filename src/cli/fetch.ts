@@ -12,6 +12,7 @@ import {
   parsePurchaseType,
   parseReviewFilter,
   parseReviewType,
+  readBooleanFlag,
   readTextOption,
 } from "./args.ts";
 
@@ -23,8 +24,8 @@ interface FetchCliOptions extends DatabaseOptions {
   purchaseType: unknown;
   delay: unknown;
   apiKey?: unknown;
-  refresh?: boolean;
-  fresh?: boolean;
+  refresh?: unknown;
+  fresh?: unknown;
 }
 
 export function registerFetchCommand(cli: CAC): void {
@@ -44,7 +45,7 @@ export function registerFetchCommand(cli: CAC): void {
     .action(handleFetchCli);
 }
 
-async function handleFetchCli(positionalAppid: string | undefined, values: FetchCliOptions): Promise<void> {
+async function handleFetchCli(positionalAppid: unknown, values: FetchCliOptions): Promise<void> {
   if (values.appid !== undefined && positionalAppid !== undefined) {
     throw new Error("Pass the Steam App ID either as a positional argument or with --appid.");
   }
@@ -59,6 +60,8 @@ async function handleFetchCli(positionalAppid: string | undefined, values: Fetch
   const apiKey = values.apiKey === undefined
     ? process.env.STEAM_API_KEY
     : readTextOption(values.apiKey, "--api-key");
+  const refresh = readBooleanFlag(values.refresh, "--refresh");
+  const fresh = readBooleanFlag(values.fresh, "--fresh");
 
   const controller = new AbortController();
   let sigCount = 0;
@@ -88,8 +91,8 @@ async function handleFetchCli(positionalAppid: string | undefined, values: Fetch
       purchaseType,
       delayMs,
       apiKey,
-      refresh: values.refresh ?? false,
-      fresh: values.fresh ?? false,
+      refresh,
+      fresh,
       signal: controller.signal,
     });
   } finally {
