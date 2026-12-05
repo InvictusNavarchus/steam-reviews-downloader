@@ -62,6 +62,8 @@ export async function runImport(
   let updated = 0;
   let unchanged = 0;
   let skipped = 0;
+  let schemaSkipped = 0;
+  let firstSchemaError: string | undefined;
   const batchesByApp = new Map<number, Review[]>();
   let bufferedCount = 0;
 
@@ -82,6 +84,13 @@ export async function runImport(
     const parsed = reviewSchema.safeParse(item);
     if (!parsed.success) {
       skipped++;
+      schemaSkipped++;
+      if (firstSchemaError === undefined) {
+        const [issue] = parsed.error.issues;
+        firstSchemaError = issue
+          ? `${issue.path.join(".") || "(root)"}: ${issue.message}`
+          : "invalid review object";
+      }
       return;
     }
 
@@ -175,6 +184,11 @@ export async function runImport(
   console.log(
     `Imported ${totalParsed} reviews (${targetLabel}) into ${options.dbPath} in ${elapsedSeconds}s (+${inserted} new, ~${updated} updated, =${unchanged} existing, ${skipped} skipped)`
   );
+  if (firstSchemaError !== undefined) {
+    console.warn(
+      `Warning: skipped ${schemaSkipped} schema-invalid review${schemaSkipped === 1 ? "" : "s"} (first error: ${firstSchemaError}).`
+    );
+  }
 
   return { totalParsed, inserted, updated, unchanged, skipped };
 }

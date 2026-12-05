@@ -186,6 +186,27 @@ describe("SQLite CLI Pipeline", () => {
     expect(db.countReviews(202)).toBe(1);
   });
 
+  test("reports a bounded diagnostic when skipping schema-invalid rows on import", async () => {
+    const dir = createTempDir();
+    const input = "reviews-101.ndjson";
+    const lines = [
+      JSON.stringify(reviewFixture("1", 1000)),
+      JSON.stringify({ ...reviewFixture("2", 2000), weighted_vote_score: "0.5" }),
+      JSON.stringify({ ...reviewFixture("3", 3000), author: null }),
+    ];
+    await Bun.write(join(dir, input), lines.join("\n"));
+
+    const imported = runCli(dir, "import", input);
+    expect(imported.exitCode).toBe(0);
+    const stderr = imported.stderr.toString();
+    expect(stderr).toContain("skipped 2 schema-invalid reviews");
+    expect(stderr).toContain("weighted_vote_score:");
+    expect(stderr.trim().split("\n")).toHaveLength(1);
+
+    using db = new ReviewsDatabase(join(dir, "reviews.sqlite"));
+    expect(db.countReviews(101)).toBe(1);
+  });
+
   test("exports the stored App ID even when legacy raw JSON contains a different one", async () => {
     const dir = createTempDir();
     const dbPath = join(dir, "reviews.sqlite");
