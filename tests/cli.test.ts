@@ -10,7 +10,7 @@ import { runFetch } from "../src/cli/fetch.ts";
 import { runImport } from "../src/cli/import.ts";
 import { formatEpochDate, runStats } from "../src/cli/stats.ts";
 import { ReviewsDatabase, type ScrapeQueryKey } from "../src/db.ts";
-import type { Review } from "../src/types.ts";
+import type { Review } from "../src/review-schema.ts";
 
 const tempDirs: string[] = [];
 

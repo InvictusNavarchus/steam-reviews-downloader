@@ -4,7 +4,7 @@ import { fetchAppName } from "../app-metadata.ts";
 import { DEFAULT_DELAY_MS, SteamReviewsClient } from "../client.ts";
 import { ReviewsDatabase, type ScrapeQueryKey } from "../db.ts";
 import type { PurchaseType, ReviewFilter, ReviewType } from "../filters.ts";
-import type { QuerySummary } from "../types.ts";
+import type { QuerySummary } from "../review-schema.ts";
 import {
   type DatabaseOptions,
   parseAppId,

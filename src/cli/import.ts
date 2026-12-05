@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import type { CAC } from "cac";
 import { inferAppIdFromPath, ReviewsDatabase } from "../db.ts";
-import { type Review, reviewSchema } from "../types.ts";
+import { type Review, reviewSchema } from "../review-schema.ts";
 import { type DatabaseOptions, parseAppId, readTextOption } from "./args.ts";
 
 const IMPORT_BATCH_SIZE = 1000;

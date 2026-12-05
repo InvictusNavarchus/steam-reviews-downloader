@@ -1,6 +1,6 @@
 import { Database, type SQLQueryBindings } from "bun:sqlite";
 import type { PurchaseType, ReviewFilter, ReviewType } from "./filters.ts";
-import type { QuerySummary, Review } from "./types.ts";
+import type { QuerySummary, Review } from "./review-schema.ts";
 
 export type ScrapeStatus = "in_progress" | "completed";
 

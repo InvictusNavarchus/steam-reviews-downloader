@@ -3,15 +3,92 @@ import {
   PURCHASE_TYPE_API_VALUES,
   REVIEW_FILTER_API_VALUES,
   REVIEW_TYPE_API_VALUES,
+  type PurchaseType,
+  type ReviewFilter,
+  type ReviewType,
 } from "./filters.ts";
 import {
-  type GetAppReviewsParams,
   getAppReviewsResponseSchema,
   type GetAppReviewsResponse,
+  type QuerySummary,
   type Review,
-  type ReviewPage,
-  type ScrapeReviewsOptions,
-} from "./types.ts";
+} from "./review-schema.ts";
+
+export interface ReviewPage {
+  pageNumber: number;
+  cursor: string;
+  nextCursor?: string;
+  reviews: Review[];
+  fetchedCount: number;
+  querySummary?: QuerySummary;
+  totalMatching?: number;
+}
+
+/**
+ * Raw request parameters accepted by IUserReviewsService/GetAppReviews/v1.
+ */
+export interface GetAppReviewsParams {
+  appid: number;
+  key?: string;
+  filter?: ReviewFilter;
+  languages?: string[];
+  day_range?: number;
+  cursor?: string;
+  review_type?: ReviewType;
+  purchase_type?: PurchaseType;
+  num_per_page?: number;
+  filter_offtopic_activity?: boolean;
+  display_language?: string;
+  use_review_quality?: boolean;
+  date_range_start?: number;
+  date_range_end?: number;
+  date_range_exclude?: boolean;
+  playtime_min_hours?: number;
+  playtime_max_hours?: number;
+  primarily_steam_deck?: boolean;
+  hardware_os?: string;
+  hardware_cpu?: string;
+  hardware_gpu?: string;
+  hardware_device_type?: string;
+}
+
+/**
+ * Options for paginated review scraping.
+ */
+export interface ScrapeReviewsOptions extends Omit<GetAppReviewsParams, "cursor"> {
+  /**
+   * Maximum number of reviews to download.
+   * If omitted or set to 0, downloads all matching reviews.
+   */
+  limit?: number;
+
+  /**
+   * Polite delay (in ms) between consecutive requests.
+   * Defaults to DEFAULT_DELAY_MS.
+   */
+  delayMs?: number;
+
+  /**
+   * Initial cursor to resume pagination from (defaults to "*").
+   */
+  initialCursor?: string;
+
+  /**
+   * Optional AbortSignal to stop pagination cleanly between pages or during delays.
+   */
+  signal?: AbortSignal;
+
+  /**
+   * Optional callback triggered on each fetched page.
+   */
+  onPageFetched?: (info: {
+    pageNumber: number;
+    fetchedCount: number;
+    totalCollected: number;
+    cursor: string;
+    totalMatching?: number;
+  }) => void;
+}
 
 function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
   if (ms <= 0 || signal?.aborted) {

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { SchemaValidationError } from "ky";
 import { SteamReviewsClient } from "../src/client.ts";
-import { getAppReviewsResponseSchema, reviewSchema } from "../src/types.ts";
+import { getAppReviewsResponseSchema, reviewSchema } from "../src/review-schema.ts";
 
 function makeReview(overrides: Record<string, unknown> = {}) {
   return {

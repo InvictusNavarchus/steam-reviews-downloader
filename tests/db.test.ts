@@ -5,7 +5,7 @@ import {
   ReviewsDatabase,
   type ScrapeQueryKey,
 } from "../src/db.ts";
-import { reviewSchema } from "../src/types.ts";
+import { reviewSchema } from "../src/review-schema.ts";
 
 function makeRecord(overrides: Record<string, unknown> = {}) {
   return reviewSchema.parse({
