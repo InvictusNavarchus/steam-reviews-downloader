@@ -46,10 +46,6 @@ export interface GetAppReviewsParams {
   playtime_min_hours?: number;
   playtime_max_hours?: number;
   primarily_steam_deck?: boolean;
-  hardware_os?: string;
-  hardware_cpu?: string;
-  hardware_gpu?: string;
-  hardware_device_type?: string;
 }
 
 /**
