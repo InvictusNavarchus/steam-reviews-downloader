@@ -1,8 +1,7 @@
 import { resolve } from "node:path";
 import type { CAC } from "cac";
-import { parseReviewRecord } from "../client.ts";
 import { inferAppIdFromPath, ReviewsDatabase } from "../db.ts";
-import type { ReviewRecord } from "../types.ts";
+import { type Review, reviewSchema } from "../types.ts";
 import { type DatabaseOptions, parseAppId, readTextOption } from "./args.ts";
 
 const IMPORT_BATCH_SIZE = 1000;
@@ -69,7 +68,7 @@ export async function runImport(
   let updated = 0;
   let unchanged = 0;
   let skipped = 0;
-  const batchesByApp = new Map<number, ReviewRecord[]>();
+  const batchesByApp = new Map<number, Review[]>();
   let bufferedCount = 0;
 
   const flushBatches = () => {
@@ -86,25 +85,26 @@ export async function runImport(
   };
 
   const pushRawItem = (item: unknown) => {
-    const record = parseReviewRecord(item);
-    if (!record) {
+    const parsed = reviewSchema.safeParse(item);
+    if (!parsed.success) {
       skipped++;
       return;
     }
 
-    const embeddedAppId = extractRowAppId(record.raw);
-    if (Object.hasOwn(record.raw, "appid") && embeddedAppId === undefined) {
-      throw new Error(`Invalid embedded App ID for review ${record.recommendationid}.`);
+    const review = parsed.data;
+    const embeddedAppId = extractRowAppId(review);
+    if (Object.hasOwn(review, "appid") && embeddedAppId === undefined) {
+      throw new Error(`Invalid embedded App ID for review ${review.recommendationid}.`);
     }
     if (options.appid !== undefined && embeddedAppId !== undefined && options.appid !== embeddedAppId) {
       throw new Error(
-        `--appid ${options.appid} conflicts with embedded App ID ${embeddedAppId} for review ${record.recommendationid}.`
+        `--appid ${options.appid} conflicts with embedded App ID ${embeddedAppId} for review ${review.recommendationid}.`
       );
     }
     const rowAppId = embeddedAppId ?? options.appid ?? inferredAppId;
     if (rowAppId === undefined) {
       throw new Error(
-        `Missing appid for review ${record.recommendationid}. Pass --appid <number> or use a reviews-<appid>.<ext> filename.`
+        `Missing appid for review ${review.recommendationid}. Pass --appid <number> or use a reviews-<appid>.<ext> filename.`
       );
     }
 
@@ -114,7 +114,7 @@ export async function runImport(
       list = [];
       batchesByApp.set(rowAppId, list);
     }
-    list.push(record);
+    list.push(review);
     bufferedCount++;
 
     if (bufferedCount >= IMPORT_BATCH_SIZE) {

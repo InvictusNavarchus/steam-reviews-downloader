@@ -1,14 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { parseReviewRecord } from "../src/client.ts";
 import {
   buildQuerySignature,
   inferAppIdFromPath,
   ReviewsDatabase,
   type ScrapeQueryKey,
 } from "../src/db.ts";
+import { reviewSchema } from "../src/types.ts";
 
 function makeRecord(overrides: Record<string, unknown> = {}) {
-  const base = {
+  return reviewSchema.parse({
     recommendationid: "1001",
     author: {
       steamid: "76561198000000001",
@@ -34,12 +34,7 @@ function makeRecord(overrides: Record<string, unknown> = {}) {
     primarily_steam_deck: false,
     refunded: false,
     ...overrides,
-  };
-  const record = parseReviewRecord(base);
-  if (!record) {
-    throw new Error("Expected test fixture to parse into a ReviewRecord");
-  }
-  return record;
+  });
 }
 
 const DEFAULT_QUERY: ScrapeQueryKey = {
@@ -156,7 +151,7 @@ describe("ReviewsDatabase", () => {
     expect(refresh2.unchanged).toBe(1);
   });
 
-  test("preserves unknown fields and stores malformed fallback rows without crashing", () => {
+  test("preserves unknown fields losslessly in raw_json", () => {
     using store = new ReviewsDatabase(":memory:");
 
     const withExtra = makeRecord({
@@ -164,27 +159,14 @@ describe("ReviewsDatabase", () => {
       future_valve_metric: 42,
     });
 
-    const malformed = parseReviewRecord({
-      recommendationid: "malformed-2",
-      author: null,
-      review: "Recovered malformed review text",
-      voted_up: "weird-type",
-    });
-    expect(malformed).not.toBeNull();
-
-    const result = store.upsertBatch(425210, [withExtra, malformed!]);
-    expect(result.inserted).toBe(2);
+    const result = store.upsertBatch(425210, [withExtra]);
+    expect(result.inserted).toBe(1);
 
     const exported = Array.from(store.iterateRawJson({ appid: 425210 })).map((line) =>
       JSON.parse(line)
     );
-    expect(exported.length).toBe(2);
-
-    const extraRow = exported.find((r) => r.recommendationid === "extra-1");
-    expect(extraRow.future_valve_metric).toBe(42);
-
-    const malformedRow = exported.find((r) => r.recommendationid === "malformed-2");
-    expect(malformedRow.voted_up).toBe("weird-type");
+    expect(exported.length).toBe(1);
+    expect(exported[0]?.future_valve_metric).toBe(42);
   });
 
   test("keeps FTS5 index synchronized across inserts, upsert updates, and deletes", () => {

@@ -1,5 +1,5 @@
 import { Database, type SQLQueryBindings } from "bun:sqlite";
-import type { QuerySummary, ReviewRecord } from "./types.ts";
+import type { QuerySummary, Review } from "./types.ts";
 
 export type ScrapeStatus = "in_progress" | "completed";
 
@@ -37,7 +37,7 @@ export interface UpsertBatchResult {
 export interface SavePageOptions {
   appid: number;
   queryKey: ScrapeQueryKey;
-  records: ReviewRecord[];
+  records: Review[];
   nextCursor?: string;
   status: ScrapeStatus;
   querySummary?: QuerySummary;
@@ -47,7 +47,7 @@ export interface SavePageOptions {
 export interface SaveRefreshPageOptions {
   appid: number;
   queryKey: ScrapeQueryKey;
-  records: ReviewRecord[];
+  records: Review[];
   refreshCursor?: string;
   querySummary?: QuerySummary;
   totalMatching?: number;
@@ -90,29 +90,29 @@ export interface SearchReviewResult {
 type ExtractedReviewColumns = {
   appid: number;
   recommendationid: string;
-  author_steamid: string | null;
+  author_steamid: string;
   author_num_reviews: number | null;
-  author_playtime_forever: number | null;
-  author_playtime_last_two_weeks: number | null;
+  author_playtime_forever: number;
+  author_playtime_last_two_weeks: number;
   author_playtime_at_review: number | null;
   author_deck_playtime_at_review: number | null;
-  author_last_played: number | null;
-  language: string | null;
-  review: string | null;
-  timestamp_created: number | null;
-  timestamp_updated: number | null;
-  voted_up: number | null;
-  votes_up: number | null;
-  votes_funny: number | null;
-  weighted_vote_score: number | null;
-  comment_count: number | null;
-  steam_purchase: number | null;
-  received_for_free: number | null;
-  written_during_early_access: number | null;
+  author_last_played: number;
+  language: string;
+  review: string;
+  timestamp_created: number;
+  timestamp_updated: number;
+  voted_up: number;
+  votes_up: number;
+  votes_funny: number;
+  weighted_vote_score: number;
+  comment_count: number;
+  steam_purchase: number;
+  received_for_free: number;
+  written_during_early_access: number;
   developer_response: string | null;
   timestamp_dev_responded: number | null;
-  primarily_steam_deck: number | null;
-  refunded: number | null;
+  primarily_steam_deck: number;
+  refunded: number;
   hardware_json: string | null;
   raw_json: string;
   ingested_at: number;
@@ -132,124 +132,39 @@ export function buildQuerySignature(key: ScrapeQueryKey): string {
   });
 }
 
-function asNullableInt(value: unknown): number | null {
-  if (typeof value === "number" && Number.isInteger(value)) {
-    return value;
-  }
-  return null;
-}
-
-function asNullableNumber(value: unknown): number | null {
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return value;
-  }
-  if (typeof value === "string" && value.trim() !== "") {
-    const parsed = Number(value);
-    if (Number.isFinite(parsed)) {
-      return parsed;
-    }
-  }
-  return null;
-}
-
-function asNullableString(value: unknown): string | null {
-  return typeof value === "string" ? value : null;
-}
-
-function asNullableBoolInt(value: unknown): number | null {
-  if (typeof value === "boolean") {
-    return value ? 1 : 0;
-  }
-  return null;
-}
-
 function extractColumns(
   appid: number,
-  record: ReviewRecord,
+  review: Review,
   ingestedAt: number
 ): ExtractedReviewColumns {
-  const rawJson = JSON.stringify(record.raw);
-
-  if (record.review) {
-    const r = record.review;
-    return {
-      appid,
-      recommendationid: r.recommendationid,
-      author_steamid: r.author.steamid,
-      author_num_reviews: r.author.num_reviews ?? null,
-      author_playtime_forever: r.author.playtime_forever,
-      author_playtime_last_two_weeks: r.author.playtime_last_two_weeks,
-      author_playtime_at_review: r.author.playtime_at_review ?? null,
-      author_deck_playtime_at_review: r.author.deck_playtime_at_review ?? null,
-      author_last_played: r.author.last_played,
-      language: r.language,
-      review: r.review,
-      timestamp_created: r.timestamp_created,
-      timestamp_updated: r.timestamp_updated,
-      voted_up: r.voted_up ? 1 : 0,
-      votes_up: r.votes_up,
-      votes_funny: r.votes_funny,
-      weighted_vote_score: r.weighted_vote_score,
-      comment_count: r.comment_count,
-      steam_purchase: r.steam_purchase ? 1 : 0,
-      received_for_free: r.received_for_free ? 1 : 0,
-      written_during_early_access: r.written_during_early_access ? 1 : 0,
-      developer_response: r.developer_response ?? null,
-      timestamp_dev_responded: r.timestamp_dev_responded ?? null,
-      primarily_steam_deck: r.primarily_steam_deck ? 1 : 0,
-      refunded: r.refunded ? 1 : 0,
-      hardware_json: r.hardware ? JSON.stringify(r.hardware) : null,
-      raw_json: rawJson,
-      ingested_at: ingestedAt,
-    };
-  }
-
-  // Fallback extraction when strict Zod validation failed on a malformed row
-  const raw = record.raw;
-  const rawAuthor =
-    typeof raw.author === "object" && raw.author !== null && !Array.isArray(raw.author)
-      ? (raw.author as Record<string, unknown>)
-      : undefined;
-
-  const rawSteamId = rawAuthor?.steamid;
-  const authorSteamId =
-    typeof rawSteamId === "string" || typeof rawSteamId === "number"
-      ? String(rawSteamId)
-      : null;
-
-  const rawHardware =
-    typeof raw.hardware === "object" && raw.hardware !== null && !Array.isArray(raw.hardware)
-      ? JSON.stringify(raw.hardware)
-      : null;
-
   return {
     appid,
-    recommendationid: record.recommendationid,
-    author_steamid: authorSteamId,
-    author_num_reviews: asNullableInt(rawAuthor?.num_reviews),
-    author_playtime_forever: asNullableInt(rawAuthor?.playtime_forever),
-    author_playtime_last_two_weeks: asNullableInt(rawAuthor?.playtime_last_two_weeks),
-    author_playtime_at_review: asNullableInt(rawAuthor?.playtime_at_review),
-    author_deck_playtime_at_review: asNullableInt(rawAuthor?.deck_playtime_at_review),
-    author_last_played: asNullableInt(rawAuthor?.last_played),
-    language: asNullableString(raw.language),
-    review: asNullableString(raw.review),
-    timestamp_created: asNullableInt(raw.timestamp_created),
-    timestamp_updated: asNullableInt(raw.timestamp_updated),
-    voted_up: asNullableBoolInt(raw.voted_up),
-    votes_up: asNullableInt(raw.votes_up),
-    votes_funny: asNullableInt(raw.votes_funny),
-    weighted_vote_score: asNullableNumber(raw.weighted_vote_score),
-    comment_count: asNullableInt(raw.comment_count),
-    steam_purchase: asNullableBoolInt(raw.steam_purchase),
-    received_for_free: asNullableBoolInt(raw.received_for_free),
-    written_during_early_access: asNullableBoolInt(raw.written_during_early_access),
-    developer_response: asNullableString(raw.developer_response),
-    timestamp_dev_responded: asNullableInt(raw.timestamp_dev_responded),
-    primarily_steam_deck: asNullableBoolInt(raw.primarily_steam_deck),
-    refunded: asNullableBoolInt(raw.refunded),
-    hardware_json: rawHardware,
-    raw_json: rawJson,
+    recommendationid: review.recommendationid,
+    author_steamid: review.author.steamid,
+    author_num_reviews: review.author.num_reviews ?? null,
+    author_playtime_forever: review.author.playtime_forever,
+    author_playtime_last_two_weeks: review.author.playtime_last_two_weeks,
+    author_playtime_at_review: review.author.playtime_at_review ?? null,
+    author_deck_playtime_at_review: review.author.deck_playtime_at_review ?? null,
+    author_last_played: review.author.last_played,
+    language: review.language,
+    review: review.review,
+    timestamp_created: review.timestamp_created,
+    timestamp_updated: review.timestamp_updated,
+    voted_up: review.voted_up ? 1 : 0,
+    votes_up: review.votes_up,
+    votes_funny: review.votes_funny,
+    weighted_vote_score: review.weighted_vote_score,
+    comment_count: review.comment_count,
+    steam_purchase: review.steam_purchase ? 1 : 0,
+    received_for_free: review.received_for_free ? 1 : 0,
+    written_during_early_access: review.written_during_early_access ? 1 : 0,
+    developer_response: review.developer_response ?? null,
+    timestamp_dev_responded: review.timestamp_dev_responded ?? null,
+    primarily_steam_deck: review.primarily_steam_deck ? 1 : 0,
+    refunded: review.refunded ? 1 : 0,
+    hardware_json: review.hardware ? JSON.stringify(review.hardware) : null,
+    raw_json: JSON.stringify(review),
     ingested_at: ingestedAt,
   };
 }
@@ -559,7 +474,7 @@ export class ReviewsDatabase implements Disposable {
     this.upsertRefreshStateStmt = this.db.prepare(UPSERT_REFRESH_STATE_SQL);
 
     this.upsertBatchTx = this.db.transaction(
-      (appid: number, records: ReviewRecord[]): UpsertBatchResult => {
+      (appid: number, records: Review[]): UpsertBatchResult => {
         return this.upsertRecordsInternal(appid, records);
       }
     );
@@ -618,7 +533,7 @@ export class ReviewsDatabase implements Disposable {
 
   private upsertRecordsInternal(
     appid: number,
-    records: ReviewRecord[]
+    records: Review[]
   ): UpsertBatchResult {
     const now = Math.floor(Date.now() / 1000);
     let inserted = 0;
@@ -636,14 +551,13 @@ export class ReviewsDatabase implements Disposable {
         const incomingTs = cols.timestamp_updated;
         const existingTs = existing.timestamp_updated;
 
-        // Never regress a newer stored review with a strictly older or missing-timestamp copy
-        if (existingTs !== null && (incomingTs === null || incomingTs < existingTs)) {
+        // Never regress a newer stored review with a strictly older copy
+        if (existingTs !== null && incomingTs < existingTs) {
           unchanged++;
           continue;
         }
 
-        const hasNewerTimestamp =
-          incomingTs !== null && (existingTs === null || incomingTs > existingTs);
+        const hasNewerTimestamp = existingTs === null || incomingTs > existingTs;
 
         if (hasNewerTimestamp) {
           updatedTimestampCount++;
@@ -691,7 +605,7 @@ export class ReviewsDatabase implements Disposable {
    * Atomically upserts a batch of reviews without modifying scrape_state cursor.
    * Used by incremental --refresh and file imports.
    */
-  upsertBatch(appid: number, records: ReviewRecord[]): UpsertBatchResult {
+  upsertBatch(appid: number, records: Review[]): UpsertBatchResult {
     return this.upsertBatchTx(appid, records);
   }
 

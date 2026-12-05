@@ -60,22 +60,13 @@ export const querySummarySchema = z.looseObject({
   total_reviews: nonNegativeInt.optional(),
 });
 
-const responseEnvelopeBase = z.looseObject({
-  query_summary: querySummarySchema.optional(),
-  cursor: z.string().optional(),
-  day_range_used: z.number().int().optional(),
-  total_matching: z.number().int().optional(),
-});
-
 export const getAppReviewsResponseSchema = z.looseObject({
-  response: responseEnvelopeBase.extend({
+  response: z.looseObject({
+    query_summary: querySummarySchema.optional(),
     reviews: z.array(reviewSchema).default([]),
-  }),
-});
-
-export const rawGetAppReviewsResponseSchema = z.looseObject({
-  response: responseEnvelopeBase.extend({
-    reviews: z.array(z.unknown()).default([]),
+    cursor: z.string().optional(),
+    day_range_used: z.number().int().optional(),
+    total_matching: z.number().int().optional(),
   }),
 });
 
@@ -85,20 +76,12 @@ export type Review = z.infer<typeof reviewSchema>;
 export type QuerySummary = z.infer<typeof querySummarySchema>;
 export type GetAppReviewsResponse = z.infer<typeof getAppReviewsResponseSchema>;
 
-export interface ReviewRecord {
-  recommendationid: string;
-  review?: Review;
-  raw: Record<string, unknown>;
-  validationWarning?: string;
-}
-
 export interface ReviewPage {
   pageNumber: number;
   cursor: string;
   nextCursor?: string;
-  reviews: ReviewRecord[];
+  reviews: Review[];
   fetchedCount: number;
-  skippedCount: number;
   querySummary?: QuerySummary;
   totalMatching?: number;
 }

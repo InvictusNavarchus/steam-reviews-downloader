@@ -10,6 +10,7 @@ import { runFetch } from "../src/cli/fetch.ts";
 import { runImport } from "../src/cli/import.ts";
 import { formatEpochDate, runStats } from "../src/cli/stats.ts";
 import { ReviewsDatabase } from "../src/db.ts";
+import type { Review } from "../src/types.ts";
 
 const tempDirs: string[] = [];
 
@@ -37,7 +38,7 @@ function reviewFixture(
   id: string,
   timestampCreated: number,
   overrides: Record<string, unknown> = {}
-) {
+): Review {
   return {
     recommendationid: id,
     author: {
@@ -149,8 +150,8 @@ describe("SQLite CLI Pipeline", () => {
     const secondReview = reviewFixture("2", 2000);
     {
       using db = new ReviewsDatabase(join(dir, "reviews.sqlite"));
-      db.upsertBatch(101, [{ recommendationid: "1", raw: firstReview }]);
-      db.upsertBatch(202, [{ recommendationid: "2", raw: secondReview }]);
+      db.upsertBatch(101, [firstReview]);
+      db.upsertBatch(202, [secondReview]);
     }
 
     expect(runCli(dir, "export", "101", "--format=json").exitCode).toBe(0);
@@ -187,7 +188,7 @@ describe("SQLite CLI Pipeline", () => {
     const raw = reviewFixture("1", 1000, { appid: 101 });
     {
       using db = new ReviewsDatabase(dbPath);
-      db.upsertBatch(202, [{ recommendationid: "1", raw }]);
+      db.upsertBatch(202, [raw]);
     }
 
     await runExport({ dbPath, outputPath, format: "json" });
@@ -265,7 +266,7 @@ describe("SQLite CLI Pipeline", () => {
     const outputPath = join(dir, "reviews.json");
     {
       using db = new ReviewsDatabase(dbPath);
-      db.upsertBatch(101, [{ recommendationid: "1", raw: reviewFixture("1", 1000) }]);
+      db.upsertBatch(101, [reviewFixture("1", 1000)]);
     }
     {
       using db = new Database(dbPath);
@@ -283,7 +284,7 @@ describe("SQLite CLI Pipeline", () => {
     {
       using db = new ReviewsDatabase(dbPath);
       for (const appid of [101, 202, 303]) {
-        db.upsertBatch(appid, [{ recommendationid: "1", raw: reviewFixture("1", 1000) }]);
+        db.upsertBatch(appid, [reviewFixture("1", 1000)]);
       }
       db.db.run("DROP TABLE apps");
     }
@@ -330,8 +331,8 @@ describe("SQLite CLI Pipeline", () => {
         appid,
         queryKey,
         records: [
-          { recommendationid: "1", raw: reviewFixture("1", 1_777_507_200) },
-          { recommendationid: "2", raw: reviewFixture("2", 1_796_169_600, { voted_up: false }) },
+          reviewFixture("1", 1_777_507_200),
+          reviewFixture("2", 1_796_169_600, { voted_up: false }),
         ],
         status: "completed",
         totalMatching: 32_681,
@@ -488,8 +489,8 @@ describe("SQLite CLI Pipeline", () => {
           purchaseType: "all",
         },
         records: [
-          { recommendationid: "r2", raw: reviewFixture("r2", 200) },
-          { recommendationid: "r1", raw: reviewFixture("r1", 100) },
+          reviewFixture("r2", 200),
+          reviewFixture("r1", 100),
         ],
         status: "completed",
       });
@@ -765,7 +766,7 @@ describe("SQLite CLI Pipeline", () => {
           reviewType: "all",
           purchaseType: "all",
         },
-        records: [{ recommendationid: "r1", raw: reviewFixture("r1", 100) }],
+        records: [reviewFixture("r1", 100)],
         status: "completed",
       });
     }

@@ -4,53 +4,10 @@ import {
   type GetAppReviewsParams,
   getAppReviewsResponseSchema,
   type GetAppReviewsResponse,
-  rawGetAppReviewsResponseSchema,
   type Review,
   type ReviewPage,
-  type ReviewRecord,
-  reviewSchema,
   type ScrapeReviewsOptions,
 } from "./types.ts";
-
-/**
- * Parses a single raw review JSON item forgivingly.
- * Preserves the untouched raw object for lossless storage and recovers
- * recommendationid even when Steam returns unexpected field types.
- */
-export function parseReviewRecord(rawItem: unknown): ReviewRecord | null {
-  if (typeof rawItem !== "object" || rawItem === null || Array.isArray(rawItem)) {
-    return null;
-  }
-
-  const raw = rawItem as Record<string, unknown>;
-  const rawId = raw.recommendationid;
-  if (
-    (typeof rawId !== "string" && typeof rawId !== "number") ||
-    String(rawId).trim() === ""
-  ) {
-    return null;
-  }
-
-  const normalizedId = String(rawId);
-  const parsed = reviewSchema.safeParse(raw);
-  if (parsed.success) {
-    return {
-      recommendationid: parsed.data.recommendationid,
-      review: parsed.data,
-      raw,
-    };
-  }
-
-  const validationWarning = parsed.error.issues
-    .map((issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`)
-    .join("; ");
-
-  return {
-    recommendationid: normalizedId,
-    raw,
-    validationWarning,
-  };
-}
 
 function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
   if (ms <= 0 || signal?.aborted) {
@@ -176,69 +133,7 @@ export class SteamReviewsClient {
   }
 
   /**
-   * Fetches a single page with forgiving per-review parsing so one malformed
-   * review never aborts a multi-page scrape.
-   */
-  async fetchPageRaw(
-    params: GetAppReviewsParams
-  ): Promise<Omit<ReviewPage, "pageNumber">> {
-    const cursor = params.cursor ?? "*";
-    const payload = buildRequestPayload(params);
-
-    try {
-      const parsed = await this.http
-        .get("IUserReviewsService/GetAppReviews/v1/", {
-          searchParams: {
-            input_json: JSON.stringify(payload),
-          },
-        })
-        .json(rawGetAppReviewsResponseSchema);
-
-      const { reviews: rawItems, cursor: nextCursor, query_summary, total_matching } =
-        parsed.response;
-
-      const records: ReviewRecord[] = [];
-      let skippedCount = 0;
-
-      for (const item of rawItems) {
-        const record = parseReviewRecord(item);
-        if (!record) {
-          skippedCount++;
-          console.warn(
-            "[SteamReviewsClient] Skipping review item missing a valid recommendationid."
-          );
-          continue;
-        }
-        if (record.validationWarning) {
-          console.warn(
-            `[SteamReviewsClient] Review ${record.recommendationid} failed strict validation (preserving raw JSON): ${record.validationWarning}`
-          );
-        }
-        records.push(record);
-      }
-
-      return {
-        cursor,
-        nextCursor,
-        reviews: records,
-        fetchedCount: rawItems.length,
-        skippedCount,
-        querySummary: query_summary,
-        totalMatching: total_matching,
-      };
-    } catch (error) {
-      if (error instanceof SchemaValidationError) {
-        console.error(
-          "[SteamReviewsClient] Schema validation error on page envelope:",
-          error.issues
-        );
-      }
-      throw error;
-    }
-  }
-
-  /**
-   * Async generator yielding pages with cursor metadata and lossless raw records.
+   * Async generator yielding validated pages with cursor metadata.
    * Ideal for transactional storage sinks that commit per page.
    */
   async *iteratePages(
@@ -265,22 +160,23 @@ export class SteamReviewsClient {
       const remaining = limit - totalYielded;
       const numPerPage = Math.min(100, remaining);
 
-      const page = await this.fetchPageRaw({
+      const { response } = await this.fetchPage({
         ...options,
         filter: effectiveFilter,
         cursor,
         num_per_page: numPerPage,
       });
 
-      if (page.fetchedCount === 0) {
+      const fetchedReviews = response.reviews;
+      if (fetchedReviews.length === 0) {
         break;
       }
 
-      const uniqueRecords: ReviewRecord[] = [];
-      for (const record of page.reviews) {
-        if (!seenIds.has(record.recommendationid)) {
-          seenIds.add(record.recommendationid);
-          uniqueRecords.push(record);
+      const uniqueReviews: Review[] = [];
+      for (const review of fetchedReviews) {
+        if (!seenIds.has(review.recommendationid)) {
+          seenIds.add(review.recommendationid);
+          uniqueReviews.push(review);
           totalYielded++;
 
           if (totalYielded >= limit) {
@@ -289,37 +185,34 @@ export class SteamReviewsClient {
         }
       }
 
+      const nextCursor = response.cursor;
       const yieldedPage: ReviewPage = {
         pageNumber,
         cursor,
-        nextCursor: page.nextCursor,
-        reviews: uniqueRecords,
-        fetchedCount: page.fetchedCount,
-        skippedCount: page.skippedCount,
-        querySummary: page.querySummary,
-        totalMatching: page.totalMatching,
+        nextCursor,
+        reviews: uniqueReviews,
+        fetchedCount: fetchedReviews.length,
+        querySummary: response.query_summary,
+        totalMatching: response.total_matching,
       };
 
       yield yieldedPage;
 
       options.onPageFetched?.({
         pageNumber,
-        fetchedCount: page.fetchedCount,
+        fetchedCount: fetchedReviews.length,
         totalCollected: totalYielded,
         cursor,
-        totalMatching: page.totalMatching,
+        totalMatching: response.total_matching,
       });
 
-      // Loop detection: stop if cursor did not advance, or if a page with valid
-      // records contained only duplicates already seen in this session.
-      // Continue past pages whose items were all skipped (e.g. missing IDs) when cursor advances.
-      const allValidRowsWereDuplicates =
-        page.reviews.length > 0 && uniqueRecords.length === 0;
-      if (!page.nextCursor || page.nextCursor === cursor || allValidRowsWereDuplicates) {
+      // Loop detection: stop if cursor did not advance, or if the entire page
+      // contained only duplicates already seen in this session.
+      if (!nextCursor || nextCursor === cursor || uniqueReviews.length === 0) {
         break;
       }
 
-      cursor = page.nextCursor;
+      cursor = nextCursor;
 
       // Polite delay between consecutive pages
       if (delayMs > 0 && totalYielded < limit && !options.signal?.aborted) {
@@ -335,22 +228,9 @@ export class SteamReviewsClient {
   async *iterateReviews(
     options: ScrapeReviewsOptions
   ): AsyncGenerator<Review, void, unknown> {
-    const targetLimit =
-      options.limit && options.limit > 0 ? options.limit : Infinity;
-    let validatedYielded = 0;
-
-    for await (const page of this.iteratePages({
-      ...options,
-      limit: undefined,
-    })) {
-      for (const record of page.reviews) {
-        if (record.review) {
-          yield record.review;
-          validatedYielded++;
-          if (validatedYielded >= targetLimit) {
-            return;
-          }
-        }
+    for await (const page of this.iteratePages(options)) {
+      for (const review of page.reviews) {
+        yield review;
       }
     }
   }
