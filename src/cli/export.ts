@@ -2,6 +2,7 @@ import { lstatSync } from "node:fs";
 import { link, mkdtemp, realpath, rename, rm } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import type { CAC } from "cac";
+import type { ReviewType } from "../filters.ts";
 import {
   type DatabaseOptions,
   parseAppId,
@@ -52,7 +53,7 @@ async function handleExportCli(
   if (inferredFormat !== undefined && inferredFormat !== format) {
     throw new Error(`--format ${format} conflicts with the ${extension} output extension.`);
   }
-  const reviewTypeInfo = parseReviewType(readTextOption(values.reviewType, "--review-type"));
+  const reviewType = parseReviewType(readTextOption(values.reviewType, "--review-type"));
   const limit = parseNonNegativeInt(values.limit, "--limit");
 
   const defaultName =
@@ -66,7 +67,7 @@ async function handleExportCli(
     overwrite: values.overwrite,
     appid,
     language: readTextOption(values.language, "--language"),
-    reviewType: reviewTypeInfo.name,
+    reviewType,
     limit,
   });
 }
@@ -78,7 +79,7 @@ export interface ExportCommandOptions {
   overwrite?: boolean;
   appid?: number;
   language?: string;
-  reviewType?: "all" | "positive" | "negative";
+  reviewType?: ReviewType;
   limit?: number;
 }
 

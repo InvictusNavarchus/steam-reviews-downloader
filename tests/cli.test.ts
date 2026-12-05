@@ -9,7 +9,7 @@ import { runExport } from "../src/cli/export.ts";
 import { runFetch } from "../src/cli/fetch.ts";
 import { runImport } from "../src/cli/import.ts";
 import { formatEpochDate, runStats } from "../src/cli/stats.ts";
-import { ReviewsDatabase } from "../src/db.ts";
+import { ReviewsDatabase, type ScrapeQueryKey } from "../src/db.ts";
 import type { Review } from "../src/types.ts";
 
 const tempDirs: string[] = [];
@@ -323,7 +323,7 @@ describe("SQLite CLI Pipeline", () => {
   test("shows review counts and scrape progress in aligned tables", () => {
     const dir = createTempDir();
     const appid = 4197610;
-    const queryKey = { filter: "recent", languages: ["all"], reviewType: "all", purchaseType: "all" };
+    const queryKey: ScrapeQueryKey = { filter: "recent", languages: ["all"], reviewType: "all", purchaseType: "all" };
     {
       using db = new ReviewsDatabase(join(dir, "reviews.sqlite"));
       db.saveAppName(appid, "図書館 Librarian: Tidy Up the Arcane Library!");

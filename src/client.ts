@@ -1,5 +1,9 @@
 import ky, { type KyInstance, SchemaValidationError } from "ky";
-import { EUserReviewsAppReviewsFilter } from "./enums.ts";
+import {
+  PURCHASE_TYPE_API_VALUES,
+  REVIEW_FILTER_API_VALUES,
+  REVIEW_TYPE_API_VALUES,
+} from "./filters.ts";
 import {
   type GetAppReviewsParams,
   getAppReviewsResponseSchema,
@@ -36,11 +40,15 @@ function buildRequestPayload(params: GetAppReviewsParams): Record<string, unknow
     num_per_page: Math.min(params.num_per_page ?? 100, 100),
   };
 
-  if (params.filter !== undefined) payload.filter = params.filter;
+  if (params.filter !== undefined) payload.filter = REVIEW_FILTER_API_VALUES[params.filter];
   if (params.languages && params.languages.length > 0) payload.languages = params.languages;
   if (params.day_range !== undefined) payload.day_range = params.day_range;
-  if (params.review_type !== undefined) payload.review_type = params.review_type;
-  if (params.purchase_type !== undefined) payload.purchase_type = params.purchase_type;
+  if (params.review_type !== undefined) {
+    payload.review_type = REVIEW_TYPE_API_VALUES[params.review_type];
+  }
+  if (params.purchase_type !== undefined) {
+    payload.purchase_type = PURCHASE_TYPE_API_VALUES[params.purchase_type];
+  }
   if (params.filter_offtopic_activity !== undefined) {
     payload.filter_offtopic_activity = params.filter_offtopic_activity;
   }
@@ -145,12 +153,9 @@ export class SteamReviewsClient {
     let pageNumber = 0;
     let totalYielded = 0;
 
-    // Default to Recent filter when scraping to ensure we eventually get an empty page
-    // (Helpful filter widens date range indefinitely according to Valve docs)
-    const effectiveFilter =
-      options.filter !== undefined
-        ? options.filter
-        : EUserReviewsAppReviewsFilter.Recent;
+    // Default to recent filter when scraping to ensure we eventually get an empty page
+    // (helpful filter widens date range indefinitely according to Valve docs)
+    const effectiveFilter = options.filter ?? "recent";
 
     const seenIds = new Set<string>();
 

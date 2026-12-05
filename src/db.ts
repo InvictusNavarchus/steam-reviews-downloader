@@ -1,22 +1,23 @@
 import { Database, type SQLQueryBindings } from "bun:sqlite";
+import type { PurchaseType, ReviewFilter, ReviewType } from "./filters.ts";
 import type { QuerySummary, Review } from "./types.ts";
 
 export type ScrapeStatus = "in_progress" | "completed";
 
 export interface ScrapeQueryKey {
-  filter: string;
+  filter: ReviewFilter;
   languages: string[];
-  reviewType: string;
-  purchaseType: string;
+  reviewType: ReviewType;
+  purchaseType: PurchaseType;
 }
 
 export interface ScrapeState {
   appid: number;
   query_signature: string;
-  filter: string;
+  filter: ReviewFilter;
   languages: string;
-  review_type: string;
-  purchase_type: string;
+  review_type: ReviewType;
+  purchase_type: PurchaseType;
   next_cursor: string | null;
   refresh_cursor: string | null;
   status: ScrapeStatus;
@@ -61,7 +62,7 @@ export interface ExportReviewRow {
 export interface ExportFilterOptions {
   appid?: number;
   language?: string;
-  reviewType?: "all" | "positive" | "negative";
+  reviewType?: ReviewType;
   limit?: number;
 }
 
@@ -125,10 +126,10 @@ export function buildQuerySignature(key: ScrapeQueryKey): string {
     .sort();
 
   return JSON.stringify({
-    filter: key.filter.toLowerCase(),
+    filter: key.filter,
     languages: normalizedLanguages.length > 0 ? normalizedLanguages : ["all"],
-    reviewType: key.reviewType.toLowerCase(),
-    purchaseType: key.purchaseType.toLowerCase(),
+    reviewType: key.reviewType,
+    purchaseType: key.purchaseType,
   });
 }
 
@@ -488,10 +489,10 @@ export class ReviewsDatabase implements Disposable {
         this.upsertScrapeStateStmt.run({
           appid: options.appid,
           query_signature: querySignature,
-          filter: options.queryKey.filter.toLowerCase(),
+          filter: options.queryKey.filter,
           languages: options.queryKey.languages.join(","),
-          review_type: options.queryKey.reviewType.toLowerCase(),
-          purchase_type: options.queryKey.purchaseType.toLowerCase(),
+          review_type: options.queryKey.reviewType,
+          purchase_type: options.queryKey.purchaseType,
           next_cursor: options.nextCursor ?? null,
           status: options.status,
           total_matching: options.totalMatching ?? null,
@@ -514,10 +515,10 @@ export class ReviewsDatabase implements Disposable {
         this.upsertRefreshStateStmt.run({
           appid: options.appid,
           query_signature: querySignature,
-          filter: options.queryKey.filter.toLowerCase(),
+          filter: options.queryKey.filter,
           languages: options.queryKey.languages.join(","),
-          review_type: options.queryKey.reviewType.toLowerCase(),
-          purchase_type: options.queryKey.purchaseType.toLowerCase(),
+          review_type: options.queryKey.reviewType,
+          purchase_type: options.queryKey.purchaseType,
           refresh_cursor: options.refreshCursor ?? null,
           total_matching: options.totalMatching ?? null,
           query_summary_json: options.querySummary
@@ -665,10 +666,10 @@ export class ReviewsDatabase implements Disposable {
       .run({
         appid,
         query_signature: querySignature,
-        filter: queryKey.filter.toLowerCase(),
+        filter: queryKey.filter,
         languages: queryKey.languages.join(","),
-        review_type: queryKey.reviewType.toLowerCase(),
-        purchase_type: queryKey.purchaseType.toLowerCase(),
+        review_type: queryKey.reviewType,
+        purchase_type: queryKey.purchaseType,
         total_matching: totalMatching ?? null,
         query_summary_json: querySummary ? JSON.stringify(querySummary) : null,
         now,
@@ -743,17 +744,15 @@ export class ReviewsDatabase implements Disposable {
       params.push(...normalizedLanguages);
     }
 
-    const reviewType = queryKey.reviewType.toLowerCase();
-    if (reviewType === "positive") {
+    if (queryKey.reviewType === "positive") {
       clauses.push("voted_up = 1");
-    } else if (reviewType === "negative") {
+    } else if (queryKey.reviewType === "negative") {
       clauses.push("voted_up = 0");
     }
 
-    const purchaseType = queryKey.purchaseType.toLowerCase();
-    if (purchaseType === "steam") {
+    if (queryKey.purchaseType === "steam") {
       clauses.push("steam_purchase = 1");
-    } else if (purchaseType === "non_steam") {
+    } else if (queryKey.purchaseType === "non_steam") {
       clauses.push("steam_purchase = 0");
     }
 

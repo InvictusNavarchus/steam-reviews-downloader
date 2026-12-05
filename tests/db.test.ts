@@ -253,10 +253,10 @@ describe("ReviewsDatabase", () => {
 
   test("canonicalizes query signatures and infers appid from standard filenames", () => {
     const sig1 = buildQuerySignature({
-      filter: "Recent",
-      languages: ["schinese", "english"],
-      reviewType: "ALL",
-      purchaseType: "Steam",
+      filter: "recent",
+      languages: ["schinese", "English"],
+      reviewType: "all",
+      purchaseType: "steam",
     });
     const sig2 = buildQuerySignature({
       filter: "recent",

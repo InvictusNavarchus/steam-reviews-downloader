@@ -1,9 +1,5 @@
 import { z } from "zod";
-import type {
-  EUserReviewsAppReviewsFilter,
-  EUserReviewsPurchaseType,
-  EUserReviewsReviewType,
-} from "./enums.ts";
+import type { PurchaseType, ReviewFilter, ReviewType } from "./filters.ts";
 
 const nonNegativeInt = z.number().int().nonnegative();
 
@@ -92,12 +88,12 @@ export interface ReviewPage {
 export interface GetAppReviewsParams {
   appid: number;
   key?: string;
-  filter?: EUserReviewsAppReviewsFilter;
+  filter?: ReviewFilter;
   languages?: string[];
   day_range?: number;
   cursor?: string;
-  review_type?: EUserReviewsReviewType;
-  purchase_type?: EUserReviewsPurchaseType;
+  review_type?: ReviewType;
+  purchase_type?: PurchaseType;
   num_per_page?: number;
   filter_offtopic_activity?: boolean;
   display_language?: string;

@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { SchemaValidationError } from "ky";
 import { SteamReviewsClient } from "../src/client.ts";
-import { EUserReviewsAppReviewsFilter } from "../src/enums.ts";
 import { getAppReviewsResponseSchema, reviewSchema } from "../src/types.ts";
 
 function makeReview(overrides: Record<string, unknown> = {}) {
@@ -211,7 +210,7 @@ describe("SteamReviewsClient Pagination Logic", () => {
         appid: 3263320,
         limit: 3,
         delayMs: 0,
-        filter: EUserReviewsAppReviewsFilter.Recent,
+        filter: "recent",
       });
 
       expect(reviews.length).toBe(3);
