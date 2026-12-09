@@ -8,7 +8,7 @@ With Bun installed, run these commands from the repository root. Replace `326332
 
 ```bash
 bun install
-bun run start fetch 3263320 --limit 100
+bun run start fetch 3263320 --limit 100 --export
 bun run start stats --appid 3263320
 bun run start export 3263320 --output sample.json
 ```
@@ -16,6 +16,8 @@ bun run start export 3263320 --output sample.json
 The default database is `./reviews.sqlite`. Use `--db <path>` on any command to select another database. `fetch` and `import` can create it. `fetch` starts with the newest reviews, includes all languages, and runs without a review limit by default.
 
 Both `fetch` and `export` also accept `--appid 3263320` or `-a 3263320`.
+
+Add `--export` to `fetch` to write `./reviews-<appid>.ndjson` after a successful run, including when the fetch is already marked complete. The export includes all stored reviews for that App ID in the selected database. If the file already exists, use `export <appid> --overwrite` to replace it.
 
 ## See which apps are stored
 

@@ -50,8 +50,7 @@ async function handleExportCli(
   const extension = output === undefined ? "" : extname(output).toLowerCase();
   const inferredFormat: ExportFormat | undefined =
     extension === ".json" ? "json" : extension === ".ndjson" ? "ndjson" : undefined;
-  const format: ExportFormat =
-    values.format !== undefined ? parseExportFormat(values.format) : (inferredFormat ?? "ndjson");
+  const format = values.format === undefined ? inferredFormat : parseExportFormat(values.format);
   if (inferredFormat !== undefined && inferredFormat !== format) {
     throw new Error(`--format ${format} conflicts with the ${extension} output extension.`);
   }
@@ -59,13 +58,9 @@ async function handleExportCli(
   const reviewType = parseReviewType(readTextOption(values.reviewType, "--review-type"));
   const limit = parseNonNegativeInt(values.limit, "--limit");
 
-  const defaultName =
-    appid !== undefined ? `reviews-${appid}.${format}` : `reviews.${format}`;
-  const outputPath = resolve(output ?? defaultName);
-
   await runExport({
     dbPath,
-    outputPath,
+    outputPath: output === undefined ? undefined : resolve(output),
     format,
     overwrite,
     appid,
@@ -77,8 +72,8 @@ async function handleExportCli(
 
 export interface ExportCommandOptions {
   dbPath: string;
-  outputPath: string;
-  format: ExportFormat;
+  outputPath?: string;
+  format?: ExportFormat;
   overwrite?: boolean;
   appid?: number;
   language?: string;
@@ -97,8 +92,11 @@ function serializeExportRecord(appid: number, rawJson: string, includeAppId: boo
 export async function runExport(
   options: ExportCommandOptions
 ): Promise<{ exportedCount: number; outputPath: string }> {
+  const format = options.format ?? "ndjson";
+  const appSuffix = options.appid === undefined ? "" : `-${options.appid}`;
+  const requestedOutputPath = options.outputPath ?? resolve(`reviews${appSuffix}.${format}`);
   const resolvedDbPath = resolve(options.dbPath);
-  const resolvedOutputPath = resolve(options.outputPath);
+  const resolvedOutputPath = resolve(requestedOutputPath);
   using db = openSourceDatabase(resolvedDbPath);
 
   const dbRealPath = await realpath(resolvedDbPath);
@@ -111,7 +109,9 @@ export async function runExport(
     throw new Error(`Export output path (${resolvedOutputPath}) must not overwrite the SQLite database file.`);
   }
 
-  const outputExistsError = () => new Error(`Output file already exists: ${resolvedOutputPath}. Pass --overwrite to replace it.`);
+  const outputExistsError = () => new Error(
+    `Output file already exists: ${resolvedOutputPath}. Pass --overwrite to the export command to replace it.`
+  );
   if (!options.overwrite && lstatSync(outputPath, { throwIfNoEntry: false })) {
     throw outputExistsError();
   }
@@ -126,7 +126,7 @@ export async function runExport(
   try {
     const writer = Bun.file(tempPath).writer();
     try {
-      if (options.format === "json") {
+      if (format === "json") {
         writer.write("[\n");
       }
 
@@ -137,7 +137,7 @@ export async function runExport(
         limit: options.limit,
       })) {
         const payload = serializeExportRecord(row.appid, row.rawJson, includeAppId);
-        if (options.format === "ndjson") {
+        if (format === "ndjson") {
           writer.write(`${payload}\n`);
         } else {
           if (exportedCount > 0) {
@@ -148,7 +148,7 @@ export async function runExport(
         exportedCount++;
       }
 
-      if (options.format === "json") {
+      if (format === "json") {
         writer.write(exportedCount > 0 ? "\n]\n" : "]\n");
       }
     } finally {
@@ -173,7 +173,7 @@ export async function runExport(
   }
 
   console.log(
-    `Exported ${exportedCount} reviews (${options.format}) to ${options.outputPath}`
+    `Exported ${exportedCount} reviews (${format}) to ${requestedOutputPath}`
   );
-  return { exportedCount, outputPath: options.outputPath };
+  return { exportedCount, outputPath: requestedOutputPath };
 }

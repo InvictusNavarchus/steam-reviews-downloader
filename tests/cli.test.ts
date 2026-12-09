@@ -84,6 +84,7 @@ describe("SQLite CLI Pipeline", () => {
     [["fetch", "101", "--filter", "udpated"], "Invalid --filter"],
     [["fetch", "101", "--purchase-type", "steem"], "Invalid --purchase-type"],
     [["fetch", "101", "--limit=-1"], "non-negative integer"],
+    [["fetch", "101", "--export", "--refresh", "--fresh"], "Cannot combine --refresh and --fresh"],
     [["export", "101", "--appid=202"], "either as a positional argument or with --appid"],
     [["export", "0"], "positive integer"],
     [["export", "--appid="], "value is missing"],
@@ -113,6 +114,7 @@ describe("SQLite CLI Pipeline", () => {
     expect(root.stdout.toString()).toContain("Commands:");
     expect(noArgs.stdout.toString()).toBe(root.stdout.toString());
     expect(fetch.stdout.toString()).toContain("--refresh");
+    expect(fetch.stdout.toString()).toContain("--export");
     expect(exp.exitCode).toBe(0);
     expect(exp.stdout.toString()).toContain("export [appid] [options]");
     expect(exp.stdout.toString()).toContain("--format");
@@ -137,6 +139,43 @@ describe("SQLite CLI Pipeline", () => {
       expect(result.exitCode).toBe(0);
       expect(result.stdout.toString()).toContain("Scrape for App ID 101 (recent, all) is already marked completed");
     }
+    expect(readdirSync(dir)).not.toContain("reviews-101.ndjson");
+  });
+
+  test("fetch --export uses the same database and exports all stored reviews for the app", async () => {
+    const dir = createTempDir();
+    const dbPath = "custom.sqlite";
+    const output = Bun.file(join(dir, "reviews-101.ndjson"));
+    const firstReview = reviewFixture("1", 2000);
+    const secondReview = reviewFixture("2", 1000, { language: "spanish" });
+    {
+      using db = new ReviewsDatabase(join(dir, dbPath));
+      db.upsertBatch(101, [firstReview, secondReview]);
+      db.upsertBatch(202, [reviewFixture("3", 3000)]);
+      db.markScrapeCompleted(101, {
+        filter: "recent",
+        languages: ["english"],
+        reviewType: "all",
+        purchaseType: "all",
+      });
+    }
+
+    const args = [
+      "fetch", "--appid", "101", "--db", dbPath, "--language", "english", "--limit", "1", "--export",
+    ];
+    const result = runCli(dir, ...args);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.toString()).toContain("Exported 2 reviews");
+    expect((await output.text()).trim().split("\n").map((line) => JSON.parse(line))).toEqual([
+      firstReview,
+      secondReview,
+    ]);
+
+    await Bun.write(output, "existing output");
+    const refused = runCli(dir, ...args);
+    expect(refused.exitCode).toBe(1);
+    expect(refused.stderr.toString()).toContain("Pass --overwrite to the export command");
+    expect(await output.text()).toBe("existing output");
   });
 
   test("accepts numeric and dash-prefixed filenames with explicit directory paths", async () => {

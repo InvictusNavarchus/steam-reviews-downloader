@@ -15,6 +15,7 @@ import {
   readBooleanFlag,
   readTextOption,
 } from "./args.ts";
+import { runExport } from "./export.ts";
 
 interface FetchCliOptions extends DatabaseOptions {
   limit: unknown;
@@ -26,6 +27,7 @@ interface FetchCliOptions extends DatabaseOptions {
   apiKey?: unknown;
   refresh?: unknown;
   fresh?: unknown;
+  export?: unknown;
 }
 
 export function registerFetchCommand(cli: CAC): void {
@@ -38,6 +40,7 @@ export function registerFetchCommand(cli: CAC): void {
     .option("--purchase-type <type>", "Purchase type: all, steam, non_steam", { default: "all" })
     .option("--refresh", "Pull new or edited reviews (recent or updated only) or resume a pending refresh")
     .option("--fresh", "Restart from page 1 while keeping stored reviews")
+    .option("--export", "Export all stored reviews for this App ID to NDJSON after fetching")
     .option("-d, --delay <ms>", "Delay between requests in ms", { default: DEFAULT_DELAY_MS })
     .option("-k, --api-key <key>", "Steam API key (defaults to STEAM_API_KEY)")
     .example("bun run start fetch 3263320")
@@ -62,6 +65,7 @@ async function handleFetchCli(positionalAppid: unknown, values: FetchCliOptions)
     : readTextOption(values.apiKey, "--api-key");
   const refresh = readBooleanFlag(values.refresh, "--refresh");
   const fresh = readBooleanFlag(values.fresh, "--fresh");
+  const exportAfterFetch = readBooleanFlag(values.export, "--export");
 
   const controller = new AbortController();
   let sigCount = 0;
@@ -98,6 +102,10 @@ async function handleFetchCli(positionalAppid: unknown, values: FetchCliOptions)
   } finally {
     process.off("SIGINT", onSignal);
     process.off("SIGTERM", onSignal);
+  }
+
+  if (exportAfterFetch && !controller.signal.aborted) {
+    await runExport({ appid, dbPath });
   }
 }
 
