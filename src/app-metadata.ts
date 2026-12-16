@@ -1,3 +1,4 @@
+import { stripANSI } from "bun";
 import { z } from "zod";
 
 const appDetailsSchema = z.object({
@@ -5,6 +6,10 @@ const appDetailsSchema = z.object({
   data: z.object({ name: z.string().trim().min(1) }),
 });
 const storeResponseSchema = z.record(z.string(), appDetailsSchema);
+
+export function formatAppName(name: string | null): string | null {
+  return stripANSI(name ?? "").replace(/[\s\p{Cc}]+/gu, " ").trim() || null;
+}
 
 export async function fetchAppName(appid: number, signal?: AbortSignal): Promise<string | null> {
   const url = new URL("https://store.steampowered.com/api/appdetails");

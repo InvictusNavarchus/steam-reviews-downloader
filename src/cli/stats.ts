@@ -1,9 +1,9 @@
 import { createTable } from "@visulima/tabular";
 import { NO_BORDER } from "@visulima/tabular/style";
-import { stringWidth, stripANSI } from "bun";
+import { stringWidth } from "bun";
 import { resolve } from "node:path";
 import type { CAC } from "cac";
-import { fetchAppName } from "../app-metadata.ts";
+import { fetchAppName, formatAppName } from "../app-metadata.ts";
 import { type DatabaseOptions, parseAppId, readBooleanFlag, readTextOption } from "./args.ts";
 import { openSourceDatabase } from "./source-db.ts";
 
@@ -122,10 +122,10 @@ export async function runStats(options: StatsCommandOptions): Promise<void> {
         { title: "Review dates", minWidth: 13 },
       ],
       stats.map((app) => {
-        const name = stripANSI(app.name ?? "").replace(/[\s\p{Cc}]+/gu, " ").trim();
+        const name = formatAppName(app.name);
         const positivePct = app.total_reviews > 0 ? (app.positive_reviews / app.total_reviews) * 100 : 0;
         return [
-          name || "-",
+          name ?? "-",
           String(app.appid),
           formatCount(app.total_reviews),
           formatCount(app.positive_reviews),

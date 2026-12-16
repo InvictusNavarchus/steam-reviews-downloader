@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import type { CAC } from "cac";
-import { fetchAppName } from "../app-metadata.ts";
+import { fetchAppName, formatAppName } from "../app-metadata.ts";
 import { DEFAULT_DELAY_MS, SteamReviewsClient } from "../client.ts";
 import { ReviewsDatabase, type ScrapeQueryKey } from "../db.ts";
 import type { PurchaseType, ReviewFilter, ReviewType } from "../filters.ts";
@@ -15,7 +15,9 @@ import {
   readBooleanFlag,
   readTextOption,
 } from "./args.ts";
-import { runExport } from "./export.ts";
+import { defaultExportPath, runExport } from "./export.ts";
+
+const formatCount = new Intl.NumberFormat("en-US").format;
 
 interface FetchCliOptions extends DatabaseOptions {
   limit: unknown;
@@ -65,7 +67,7 @@ async function handleFetchCli(positionalAppid: unknown, values: FetchCliOptions)
     : readTextOption(values.apiKey, "--api-key");
   const refresh = readBooleanFlag(values.refresh, "--refresh");
   const fresh = readBooleanFlag(values.fresh, "--fresh");
-  const exportAfterFetch = readBooleanFlag(values.export, "--export");
+  const exportPath = readBooleanFlag(values.export, "--export") ? defaultExportPath(appid) : undefined;
 
   const controller = new AbortController();
   let sigCount = 0;
@@ -97,6 +99,7 @@ async function handleFetchCli(positionalAppid: unknown, values: FetchCliOptions)
       apiKey,
       refresh,
       fresh,
+      exportPath,
       signal: controller.signal,
     });
   } finally {
@@ -104,8 +107,8 @@ async function handleFetchCli(positionalAppid: unknown, values: FetchCliOptions)
     process.off("SIGTERM", onSignal);
   }
 
-  if (exportAfterFetch && !controller.signal.aborted) {
-    await runExport({ appid, dbPath });
+  if (exportPath !== undefined && !controller.signal.aborted) {
+    await runExport({ appid, dbPath, outputPath: exportPath });
   }
 }
 
@@ -121,6 +124,7 @@ export interface FetchCommandOptions {
   apiKey?: string;
   refresh: boolean;
   fresh: boolean;
+  exportPath?: string;
   signal?: AbortSignal;
   client?: SteamReviewsClient;
 }
@@ -158,66 +162,66 @@ export async function runFetch(
 
   using db = new ReviewsDatabase(options.dbPath);
   const existingState = db.getScrapeState(options.appid, queryKey);
+  const alreadyCompleted = !options.fresh && !options.refresh && existingState?.status === "completed";
 
   let initialCursor = "*";
   let resumed = false;
-  let resumedRefresh = false;
+  let modeLabel = "Full ingest";
 
   if (options.fresh) {
+    modeLabel = "Fresh restart";
     db.resetScrapeState(options.appid, queryKey);
   } else if (options.refresh) {
+    modeLabel = "Refresh (newest first)";
     if (existingState?.refresh_cursor) {
+      modeLabel = "Refresh (resuming interrupted refresh)";
       initialCursor = existingState.refresh_cursor;
-      resumedRefresh = true;
     }
-  } else if (existingState) {
-    if (existingState.status === "completed") {
-      const totalInDb = db.countReviews(options.appid);
-      console.log(
-        `Scrape for App ID ${options.appid} (${options.filter}, ${options.languages.join(",")}) is already marked completed (${totalInDb} reviews in DB).`
-      );
-      console.log(
-        "Use --refresh to fetch newest reviews, or --fresh to restart from page 1."
-      );
-      return {
-        pagesFetched: 0,
-        inserted: 0,
-        updated: 0,
-        unchanged: 0,
-        totalInDbForApp: totalInDb,
-        interrupted: false,
-        stoppedEarlyOnRefresh: false,
-        alreadyCompleted: true,
-      };
-    }
-
-    if (existingState.status === "in_progress" && existingState.next_cursor) {
-      initialCursor = existingState.next_cursor;
-      resumed = true;
-    }
+  } else if (alreadyCompleted) {
+    modeLabel = "Already complete";
+  } else if (existingState?.status === "in_progress" && existingState.next_cursor) {
+    const savedPages = existingState.pages_fetched;
+    modeLabel = `Resume (after ${formatCount(savedPages)} saved ${savedPages === 1 ? "page" : "pages"})`;
+    initialCursor = existingState.next_cursor;
+    resumed = true;
   }
 
-  const modeLabel = options.refresh
-    ? resumedRefresh
-      ? "Refresh (resuming interrupted refresh)"
-      : "Refresh (newest first)"
-    : resumed
-      ? `Resume (after ${existingState?.pages_fetched ?? 0} saved pages)`
-      : options.fresh
-        ? "Fresh restart"
-        : "Full ingest";
+  const cachedName = db.getAppName(options.appid);
+  const appName = formatAppName(cachedName);
+  const appLabel = appName === null ? `App ID ${options.appid}` : `${appName} (App ID ${options.appid})`;
+  const storedAtStart = db.countReviews(options.appid);
+  const savedEstimate = existingState?.total_matching ?? undefined;
 
-  console.log("Starting Steam reviews SQLite ingestion:");
-  console.log(`  App ID:        ${options.appid}`);
-  console.log(`  Database:      ${options.dbPath}`);
-  console.log(`  Mode:          ${modeLabel}`);
+  console.log(`Steam reviews for ${appLabel}`);
+  console.log(`  Mode:           ${modeLabel}`);
   console.log(
-    `  Target limit:  ${options.limit === 0 ? "Unlimited (all reviews)" : options.limit}`
+    `  Scope:          ${options.filter} · language ${options.languages.join(", ")} · recommendation ${options.reviewType} · purchase ${options.purchaseType}`
   );
-  console.log(`  Filter:        ${options.filter}`);
-  console.log(`  Language:      ${options.languages.join(", ")}`);
-  console.log(`  Request delay: ${options.delayMs}ms`);
+  console.log(`  Stored locally: ${formatCount(storedAtStart)} reviews for this app`);
+  if (savedEstimate !== undefined && savedEstimate >= 0) {
+    console.log(`  Steam estimate: ~${formatCount(savedEstimate)} matching reviews (last fetch)`);
+  }
+  console.log(`  Run limit:      ${options.limit === 0 ? "Unlimited" : formatCount(options.limit)}`);
+  console.log(`  Request delay:  ${formatCount(options.delayMs)} ms`);
+  console.log(`  Database:       ${options.dbPath}`);
+  if (options.exportPath !== undefined) {
+    console.log(`  Export:         ${options.exportPath} (all stored reviews for this app, after successful fetch)`);
+  }
   console.log("--------------------------------------------------");
+
+  if (alreadyCompleted) {
+    console.log("Use --refresh to fetch newest reviews, or --fresh to restart from page 1.");
+    return {
+      pagesFetched: 0,
+      inserted: 0,
+      updated: 0,
+      unchanged: 0,
+      totalInDbForApp: storedAtStart,
+      interrupted: false,
+      stoppedEarlyOnRefresh: false,
+      alreadyCompleted: true,
+    };
+  }
 
   const client = options.client ?? new SteamReviewsClient(options.apiKey);
   const startTime = performance.now();
@@ -229,7 +233,8 @@ export async function runFetch(
   let totalYieldedThisRun = 0;
   let stoppedEarlyOnRefresh = false;
   let sawTerminalCursor = false;
-  let needsAppName = db.getAppName(options.appid) === null;
+  let needsAppName = cachedName === null;
+  let sawLiveEstimate = false;
   let lastTotalMatching: number | undefined;
   let lastQuerySummary: QuerySummary | undefined;
 
@@ -277,6 +282,13 @@ export async function runFetch(
     totalUpdated += batchResult.updated;
     totalUnchanged += batchResult.unchanged;
 
+    if (!sawLiveEstimate && page.totalMatching !== undefined && page.totalMatching >= 0) {
+      sawLiveEstimate = true;
+      if (page.totalMatching !== savedEstimate) {
+        console.log(`Steam estimate: ~${formatCount(page.totalMatching)} matching reviews`);
+      }
+    }
+
     const totalInfo =
       page.totalMatching !== undefined ? ` / ~${page.totalMatching}` : "";
     console.log(
@@ -286,7 +298,11 @@ export async function runFetch(
     if (needsAppName && page.reviews.length > 0 && !options.signal?.aborted) {
       needsAppName = false;
       const name = await fetchAppName(options.appid, options.signal);
-      if (name !== null) db.saveAppName(options.appid, name);
+      if (name !== null) {
+        db.saveAppName(options.appid, name);
+        const displayName = formatAppName(name);
+        if (displayName !== null) console.log(`App: ${displayName} (App ID ${options.appid})`);
+      }
     }
 
     if (options.refresh && page.reviews.length > 0) {

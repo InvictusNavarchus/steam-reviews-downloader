@@ -19,6 +19,8 @@ Both `fetch` and `export` also accept `--appid 3263320` or `-a 3263320`.
 
 Add `--export` to `fetch` to write `./reviews-<appid>.ndjson` after a successful run, including when the fetch is already marked complete. The export includes all stored reviews for that App ID in the selected database. If the file already exists, use `export <appid> --overwrite` to replace it.
 
+The fetch banner shows the app, query filters, saved review count, and export destination when requested. It displays a saved Steam estimate when available and reports the first estimate from the current run if it differs.
+
 ## See which apps are stored
 
 `stats` shows stored review counts, ratings, languages, and date ranges in a table, followed by scrape progress when available. `fetch` looks up and caches the Steam Store name when it saves reviews for an app without a name. Apps with unavailable names are shown by App ID.

@@ -137,7 +137,8 @@ describe("SQLite CLI Pipeline", () => {
     for (const args of [["fetch", "101"], ["fetch", "--appid", "101"], ["fetch", "-a", "101"]]) {
       const result = runCli(dir, ...args);
       expect(result.exitCode).toBe(0);
-      expect(result.stdout.toString()).toContain("Scrape for App ID 101 (recent, all) is already marked completed");
+      expect(result.stdout.toString()).toContain("Steam reviews for App ID 101");
+      expect(result.stdout.toString()).toContain("Already complete");
     }
     expect(readdirSync(dir)).not.toContain("reviews-101.ndjson");
   });
@@ -151,6 +152,7 @@ describe("SQLite CLI Pipeline", () => {
     {
       using db = new ReviewsDatabase(join(dir, dbPath));
       db.upsertBatch(101, [firstReview, secondReview]);
+      db.saveAppName(101, "Test Game");
       db.upsertBatch(202, [reviewFixture("3", 3000)]);
       db.markScrapeCompleted(101, {
         filter: "recent",
@@ -165,7 +167,12 @@ describe("SQLite CLI Pipeline", () => {
     ];
     const result = runCli(dir, ...args);
     expect(result.exitCode).toBe(0);
-    expect(result.stdout.toString()).toContain("Exported 2 reviews");
+    const log = result.stdout.toString();
+    expect(log).toContain("Steam reviews for Test Game (App ID 101)");
+    expect(log).toContain("recent · language english · recommendation all · purchase all");
+    expect(log).toContain("2 reviews for this app");
+    expect(log).toContain(`${join(dir, "reviews-101.ndjson")} (all stored reviews for this app, after successful fetch)`);
+    expect(log).toContain("Exported 2 reviews");
     expect((await output.text()).trim().split("\n").map((line) => JSON.parse(line))).toEqual([
       firstReview,
       secondReview,

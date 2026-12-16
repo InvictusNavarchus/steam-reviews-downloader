@@ -89,12 +89,16 @@ function serializeExportRecord(appid: number, rawJson: string, includeAppId: boo
   return JSON.stringify({ ...parsed, appid });
 }
 
+export function defaultExportPath(appid: number | undefined, format: ExportFormat = "ndjson"): string {
+  const appSuffix = appid === undefined ? "" : `-${appid}`;
+  return resolve(`reviews${appSuffix}.${format}`);
+}
+
 export async function runExport(
   options: ExportCommandOptions
 ): Promise<{ exportedCount: number; outputPath: string }> {
   const format = options.format ?? "ndjson";
-  const appSuffix = options.appid === undefined ? "" : `-${options.appid}`;
-  const requestedOutputPath = options.outputPath ?? resolve(`reviews${appSuffix}.${format}`);
+  const requestedOutputPath = options.outputPath ?? defaultExportPath(options.appid, format);
   const resolvedDbPath = resolve(options.dbPath);
   const resolvedOutputPath = resolve(requestedOutputPath);
   using db = openSourceDatabase(resolvedDbPath);
