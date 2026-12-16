@@ -21,6 +21,8 @@ Add `--export` to `fetch` to write `./reviews-<appid>.ndjson` after a successful
 
 The fetch banner shows the app, query filters, saved review count, and export destination when requested. It displays a saved Steam estimate when available and reports the first estimate from the current run if it differs.
 
+Full and resumed fetches show the share of Steam's estimated total already stored for the selected language, recommendation, and purchase filters. A limited run measures progress against its limit. An unlimited `--fresh` run counts reviews scanned since the restart. The ETA appears after five pages when progress is steady and a target is available. Refreshes show elapsed time because they can stop when they reach stored reviews.
+
 ## See which apps are stored
 
 `stats` shows stored review counts, ratings, languages, and date ranges in a table, followed by scrape progress when available. `fetch` looks up and caches the Steam Store name when it saves reviews for an app without a name. Apps with unavailable names are shown by App ID.

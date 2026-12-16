@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdtempSync, readdirSync, rmSync, symlinkSync } from "fs";
 import { tmpdir } from "os";
@@ -542,6 +542,91 @@ describe("SQLite CLI Pipeline", () => {
       expect(requestedAppIds).toEqual(["999"]);
     } finally {
       globalThis.fetch = originalFetch;
+    }
+  });
+
+  test.each([
+    ["resume", "10 stored (~50.0%)"],
+    ["fresh", "5 scanned this run (~25.0%)"],
+    ["limit", "5 fetched this run (45.5%)"],
+    ["refresh", "s elapsed"],
+    ["no estimate", "10 stored"],
+  ])("reports progress and ETA for %s", async (mode, pageFiveProgress) => {
+    const dbPath = join(createTempDir(), "reviews.sqlite");
+    const queryKey: ScrapeQueryKey = {
+      filter: "recent",
+      languages: ["english"],
+      reviewType: "positive",
+      purchaseType: "steam",
+    };
+    const storedReviews = Array.from({ length: 5 }, (_, index) => reviewFixture(`stored-${index}`, 100));
+    const estimate = mode === "no estimate" ? undefined : 20;
+    {
+      using db = new ReviewsDatabase(dbPath);
+      db.saveAppName(101, "Test Game");
+      db.savePage({
+        appid: 101,
+        queryKey,
+        records: storedReviews,
+        status: "in_progress",
+        nextCursor: "saved",
+        totalMatching: estimate,
+      });
+      db.upsertBatch(101, [
+        reviewFixture("other-language", 100, { language: "spanish" }),
+        reviewFixture("negative", 100, { voted_up: false }),
+        reviewFixture("other-purchase", 100, { steam_purchase: false }),
+      ]);
+    }
+
+    const client = new SteamReviewsClient();
+    const incoming = [
+      ...Array.from({ length: 5 }, (_, index) => reviewFixture(`new-${index}`, 200)),
+      ...storedReviews,
+      reviewFixture("last", 100),
+    ];
+    spyOn(client, "iteratePages").mockImplementation(async function* () {
+      let pageNumber = 0;
+      for (const review of incoming) {
+        pageNumber++;
+        yield {
+          pageNumber,
+          cursor: String(pageNumber),
+          nextCursor: pageNumber < incoming.length ? String(pageNumber + 1) : undefined,
+          reviews: [review],
+          fetchedCount: 1,
+        };
+      }
+    });
+
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await runFetch({
+        ...queryKey,
+        appid: 101,
+        dbPath,
+        delayMs: 0,
+        limit: mode === "limit" ? 11 : 0,
+        refresh: mode === "refresh",
+        fresh: mode === "fresh",
+        client,
+      });
+      const pages = log.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith("[Page "));
+      expect(pages[0]).not.toContain("ETA");
+      expect(pages[4]).toContain(pageFiveProgress);
+      if (mode === "refresh" || mode === "no estimate") {
+        expect(pages.join("\n")).not.toContain("ETA");
+      } else {
+        expect(pages[4]).toMatch(/ETA ~\d+/);
+        expect(pages.at(-1)).not.toContain("ETA");
+      }
+      if (mode === "resume") {
+        expect(pages[0]).toContain("6 stored (~30.0%)");
+        expect(pages[9]).toContain("10 stored (~50.0%)");
+        expect(pages[9]).not.toContain("ETA");
+      }
+    } finally {
+      log.mockRestore();
     }
   });
 

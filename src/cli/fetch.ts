@@ -18,6 +18,17 @@ import {
 import { defaultExportPath, runExport } from "./export.ts";
 
 const formatCount = new Intl.NumberFormat("en-US").format;
+const ETA_WINDOW_PAGES = 5;
+
+function formatEta(seconds: number): string {
+  const totalSeconds = Math.ceil(seconds);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const remainder = totalSeconds % 60;
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  if (minutes > 0) return `${minutes}m ${remainder}s`;
+  return `${remainder}s`;
+}
 
 interface FetchCliOptions extends DatabaseOptions {
   limit: unknown;
@@ -224,7 +235,10 @@ export async function runFetch(
   }
 
   const client = options.client ?? new SteamReviewsClient(options.apiKey);
+  const trackStored = !options.refresh && !options.fresh && options.limit === 0;
+  const storedMatchingAtStart = trackStored ? db.countReviewsForQuery(options.appid, queryKey) : 0;
   const startTime = performance.now();
+  const progressSamples = [{ time: startTime, completed: storedMatchingAtStart, fetched: 0 }];
 
   let pagesFetched = 0;
   let totalInserted = 0;
@@ -289,11 +303,41 @@ export async function runFetch(
       }
     }
 
-    const totalInfo =
-      page.totalMatching !== undefined ? ` / ~${page.totalMatching}` : "";
-    console.log(
-      `[Page ${page.pageNumber}] Fetched ${page.fetchedCount} (+${batchResult.inserted} new, ~${batchResult.updated} updated, =${batchResult.unchanged} existing | DB total: ${db.countReviews(options.appid)}${totalInfo})`
-    );
+    const pageLog =
+      `[Page ${page.pageNumber}] Fetched ${formatCount(page.fetchedCount)}` +
+      ` (+${formatCount(batchResult.inserted)} new, ${formatCount(batchResult.updated)} updated, ${formatCount(batchResult.unchanged)} unchanged)`;
+    if (options.refresh) {
+      const elapsed = ((performance.now() - startTime) / 1000).toFixed(1);
+      console.log(`${pageLog} | ${elapsed}s elapsed`);
+    } else {
+      const completed = trackStored ? db.countReviewsForQuery(options.appid, queryKey) : totalYieldedThisRun;
+      const time = performance.now();
+      progressSamples.push({ time, completed, fetched: totalYieldedThisRun });
+      if (progressSamples.length > ETA_WINDOW_PAGES + 1) progressSamples.shift();
+
+      const target = options.limit || (lastTotalMatching ?? savedEstimate);
+      const label = trackStored ? "stored" : options.limit > 0 ? "fetched this run" : "scanned this run";
+      let progress = `${formatCount(completed)} ${label}`;
+      if (target !== undefined && target > 0) {
+        const percent = ((completed / target) * 100).toFixed(1);
+        progress += options.limit > 0 ? ` (${percent}%)` : ` (~${percent}%)`;
+      }
+
+      const oldestSample = progressSamples[0]!;
+      const gained = completed - oldestSample.completed;
+      const fetched = totalYieldedThisRun - oldestSample.fetched;
+      const elapsedSeconds = (time - oldestSample.time) / 1000;
+      // Coverage advances slowly when a resumed run mostly encounters reviews already in SQLite.
+      if (
+        target !== undefined && target > completed &&
+        pagesFetched >= ETA_WINDOW_PAGES && gained > 0 && gained * 2 >= fetched &&
+        elapsedSeconds > 0 && page.reviews.length > 0 && !isLastPageFromApi && !options.signal?.aborted
+      ) {
+        const secondsRemaining = (target - completed) * elapsedSeconds / gained;
+        progress += ` | ETA ~${formatEta(secondsRemaining)}`;
+      }
+      console.log(`${pageLog} | ${progress}`);
+    }
 
     if (needsAppName && page.reviews.length > 0 && !options.signal?.aborted) {
       needsAppName = false;
