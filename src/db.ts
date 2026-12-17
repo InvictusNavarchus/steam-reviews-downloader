@@ -216,6 +216,8 @@ CREATE INDEX IF NOT EXISTS idx_reviews_appid_voted_up
   ON reviews(appid, voted_up);
 CREATE INDEX IF NOT EXISTS idx_reviews_appid_language
   ON reviews(appid, language);
+CREATE INDEX IF NOT EXISTS idx_reviews_app_stats
+  ON reviews(appid, language, voted_up, timestamp_created);
 CREATE INDEX IF NOT EXISTS idx_reviews_appid_playtime
   ON reviews(appid, author_playtime_at_review);
 CREATE INDEX IF NOT EXISTS idx_reviews_author
