@@ -93,10 +93,7 @@ export async function runStats(options: StatsCommandOptions): Promise<void> {
     for (const app of stats) {
       if (app.name !== null) continue;
       const name = await fetchAppName(app.appid);
-      if (name === null) {
-        console.warn(`Could not look up the name for App ${app.appid}.`);
-        continue;
-      }
+      if (name === null) continue;
       db.saveAppName(app.appid, name);
       app.name = name;
     }

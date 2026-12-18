@@ -21,14 +21,32 @@ export async function fetchAppName(appid: number, signal?: AbortSignal): Promise
           l: "english",
           filters: "basic",
         },
-        totalTimeout: 5_000,
-        retry: 0,
+        timeout: 3_000,
+        totalTimeout: 10_000,
+        retry: {
+          limit: 2,
+          retryOnTimeout: true,
+          shouldRetry: ({ error }) => {
+            // Ky does not recognize Bun's temporary DNS error as a network error.
+            if (error instanceof TypeError && "code" in error && error.code === "EAI_AGAIN") {
+              return true;
+            }
+            return undefined;
+          },
+        },
         signal,
       })
       .json(storeResponseSchema);
 
-    return result[appid]?.data.name ?? null;
-  } catch {
+    const name = result[appid]?.data.name ?? null;
+    if (name === null) {
+      console.warn(`Could not look up the name for App ${appid}. Steam returned no app details.`);
+    }
+    return name;
+  } catch (error) {
+    if (!signal?.aborted) {
+      console.warn(`Could not look up the name for App ${appid}. ${error instanceof Error ? error.message : String(error)}`);
+    }
     return null;
   }
 }

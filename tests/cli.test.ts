@@ -357,7 +357,7 @@ describe("SQLite CLI Pipeline", () => {
     const dbPath = join(dir, "reviews.sqlite");
     {
       using db = new ReviewsDatabase(dbPath);
-      for (const appid of [101, 202, 303]) {
+      for (const appid of [101, 202, 303, 404]) {
         db.upsertBatch(appid, [reviewFixture("1", 1000)]);
       }
       db.db.run("DROP TABLE apps");
@@ -368,21 +368,36 @@ describe("SQLite CLI Pipeline", () => {
     globalThis.fetch = (async (input: Request) => {
       const appid = new URL(input.url).searchParams.get("appids") ?? "";
       requestedAppIds.push(appid);
+      if (appid === "101") {
+        const attempts = requestedAppIds.filter((id) => id === appid).length;
+        if (attempts === 1) {
+          throw Object.assign(new TypeError("getaddrinfo EAI_AGAIN store.steampowered.com"), { code: "EAI_AGAIN" });
+        }
+        if (attempts === 2) return new Response(null, { status: 503 });
+      }
+      if (appid === "404") return new Response(null, { status: 503 });
       return Response.json({
         [appid]: appid === "202" ? { success: false } : { success: true, data: { name: `Game ${appid}` } },
       });
     }) as typeof fetch;
 
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
     try {
       await runStats({ dbPath, appid: 101, backfillAppNames: true });
-      expect(requestedAppIds).toEqual(["101"]);
+      expect(requestedAppIds).toEqual(["101", "101", "101"]);
+      expect(warn).not.toHaveBeenCalled();
 
       await runStats({ dbPath, backfillAppNames: true });
-      expect(requestedAppIds).toEqual(["101", "202", "303"]);
+      expect(requestedAppIds).toEqual(["101", "101", "101", "202", "303", "404", "404", "404"]);
+      expect(warn).toHaveBeenCalledTimes(2);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("Could not look up the name for App 202"));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("Could not look up the name for App 404"));
 
       await runStats({ dbPath });
-      expect(requestedAppIds).toEqual(["101", "202", "303"]);
+      expect(requestedAppIds).toEqual(["101", "101", "101", "202", "303", "404", "404", "404"]);
+      expect(warn).toHaveBeenCalledTimes(2);
     } finally {
+      warn.mockRestore();
       globalThis.fetch = originalFetch;
     }
 
@@ -392,6 +407,7 @@ describe("SQLite CLI Pipeline", () => {
     expect(output).toMatch(/^Game 101 +101 +1 /m);
     expect(output).toMatch(/^- +202 +1 /m);
     expect(output).toMatch(/^Game 303 +303 +1 /m);
+    expect(output).toMatch(/^- +404 +1 /m);
   });
 
   test("shows review counts and scrape progress in aligned tables", () => {
