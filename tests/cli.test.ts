@@ -12,6 +12,8 @@ import {
 } from "../src/cli/args.ts";
 import { runExport } from "../src/cli/export.ts";
 import { runFetch } from "../src/cli/fetch.ts";
+import { calculateProgress, createProgressState } from "../src/cli/fetch-progress.ts";
+import { createFetchRun, recordPage } from "../src/cli/fetch-state.ts";
 import { inferAppIdFromPath, runImport } from "../src/cli/import.ts";
 import { formatEpochDate, runStats } from "../src/cli/stats.ts";
 import { ReviewsDatabase, type ScrapeQueryKey } from "../src/db.ts";
@@ -543,6 +545,97 @@ describe("SQLite CLI Pipeline", () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+
+  test.each([
+    [2, "in_progress", "saved"],
+    [1, "completed", null],
+  ] as const)("resuming an empty cursor with estimate %s leaves scrape state %s", async (estimate, status, cursor) => {
+    const dbPath = join(createTempDir(), "reviews.sqlite");
+    const queryKey: ScrapeQueryKey = {
+      filter: "recent",
+      languages: ["all"],
+      reviewType: "all",
+      purchaseType: "all",
+    };
+    {
+      using db = new ReviewsDatabase(dbPath);
+      db.savePage({
+        appid: 101,
+        queryKey,
+        records: [reviewFixture("stored", 100)],
+        status: "in_progress",
+        nextCursor: "saved",
+        totalMatching: estimate,
+      });
+    }
+
+    const client = new SteamReviewsClient();
+    spyOn(client, "iteratePages").mockImplementation(async function* (options) {
+      expect(options.initialCursor).toBe("saved");
+    });
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const result = await runFetch({
+        ...queryKey,
+        appid: 101,
+        dbPath,
+        delayMs: 0,
+        limit: 0,
+        refresh: false,
+        fresh: false,
+        client,
+      });
+      expect(result.pagesFetched).toBe(0);
+      using db = new ReviewsDatabase(dbPath);
+      expect(db.getScrapeState(101, queryKey)).toMatchObject({ status, next_cursor: cursor });
+      expect(warn).toHaveBeenCalledTimes(estimate > 1 ? 1 : 0);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test("calculates ETA from a rolling five-page window using immutable progress state", () => {
+    const options = { refresh: false, limit: 0 };
+    const plan = { trackStored: false, savedEstimate: 10 };
+    const batch = { inserted: 1, updated: 0, unchanged: 0, updatedTimestampCount: 0 };
+    let progress = createProgressState(0, 0);
+    let run = createFetchRun();
+    const messages: string[] = [];
+
+    for (const [index, now] of [10000, 11000, 12000, 13000, 14000, 15000].entries()) {
+      const page = {
+        pageNumber: index + 1,
+        cursor: String(index),
+        nextCursor: String(index + 1),
+        reviews: [reviewFixture(String(index), 100)],
+        fetchedCount: 1,
+        totalMatching: index === 0 ? 10 : undefined,
+      };
+      const previous = progress;
+      const snapshot = structuredClone(previous);
+      run = recordPage(run, page, batch, false);
+      const update = calculateProgress(previous, {
+        options,
+        plan,
+        page,
+        batch,
+        run,
+        completed: run.totalYielded,
+        now,
+        isLastPageFromApi: false,
+        interrupted: false,
+      });
+      expect(previous).toEqual(snapshot);
+      progress = update.state;
+      messages.push(...update.messages);
+    }
+
+    expect(messages).toHaveLength(6);
+    expect(messages[3]).not.toContain("ETA");
+    expect(messages[4]).toContain("ETA ~14s");
+    expect(messages[5]).toContain("ETA ~4s");
+    expect(progress.samples).toHaveLength(6);
   });
 
   test.each([

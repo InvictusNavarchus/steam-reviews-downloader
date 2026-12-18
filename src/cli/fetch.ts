@@ -2,9 +2,7 @@ import { resolve } from "node:path";
 import type { CAC } from "cac";
 import { fetchAppName, formatAppName } from "../app-metadata.ts";
 import { DEFAULT_DELAY_MS, SteamReviewsClient } from "../client.ts";
-import { ReviewsDatabase, type ScrapeQueryKey } from "../db.ts";
-import type { PurchaseType, ReviewFilter, ReviewType } from "../filters.ts";
-import type { QuerySummary } from "../review-schema.ts";
+import { ReviewsDatabase } from "../db.ts";
 import {
   type DatabaseOptions,
   parseAppId,
@@ -16,19 +14,26 @@ import {
   readTextOption,
 } from "./args.ts";
 import { defaultExportPath, runExport } from "./export.ts";
+import {
+  calculateProgress,
+  createProgressState,
+  formatFetchHeader,
+  formatFetchSummary,
+} from "./fetch-progress.ts";
+import {
+  createFetchRun,
+  type FetchCommandOptions,
+  type FetchCommandSummary,
+  finalizeFetch,
+  persistPage,
+  prepareFetch,
+  recordPage,
+  shouldStopRefresh,
+  summarizeFetch,
+  validateFetchOptions,
+} from "./fetch-state.ts";
 
-const formatCount = new Intl.NumberFormat("en-US").format;
-const ETA_WINDOW_PAGES = 5;
-
-function formatEta(seconds: number): string {
-  const totalSeconds = Math.ceil(seconds);
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const remainder = totalSeconds % 60;
-  if (hours > 0) return `${hours}h ${minutes}m`;
-  if (minutes > 0) return `${minutes}m ${remainder}s`;
-  return `${remainder}s`;
-}
+export type { FetchCommandOptions, FetchCommandSummary } from "./fetch-state.ts";
 
 interface FetchCliOptions extends DatabaseOptions {
   limit: unknown;
@@ -123,302 +128,88 @@ async function handleFetchCli(positionalAppid: unknown, values: FetchCliOptions)
   }
 }
 
-export interface FetchCommandOptions {
-  appid: number;
-  dbPath: string;
-  limit: number;
-  filter: ReviewFilter;
-  languages: string[];
-  reviewType: ReviewType;
-  purchaseType: PurchaseType;
-  delayMs: number;
-  apiKey?: string;
-  refresh: boolean;
-  fresh: boolean;
-  exportPath?: string;
-  signal?: AbortSignal;
-  client?: SteamReviewsClient;
-}
+async function cacheAppName(db: ReviewsDatabase, appid: number, signal?: AbortSignal): Promise<void> {
+  const name = await fetchAppName(appid, signal);
+  if (name === null) return;
 
-export interface FetchCommandSummary {
-  pagesFetched: number;
-  inserted: number;
-  updated: number;
-  unchanged: number;
-  totalInDbForApp: number;
-  interrupted: boolean;
-  stoppedEarlyOnRefresh: boolean;
-  alreadyCompleted: boolean;
+  db.saveAppName(appid, name);
+  const displayName = formatAppName(name);
+  if (displayName !== null) console.log(`App: ${displayName} (App ID ${appid})`);
 }
 
 export async function runFetch(
   options: FetchCommandOptions
 ): Promise<FetchCommandSummary> {
-  if (options.refresh && options.fresh) {
-    throw new Error("Cannot combine --refresh and --fresh in the same run.");
-  }
-
-  if (options.refresh && options.filter !== "recent" && options.filter !== "updated") {
-    throw new Error(
-      `--refresh is only supported with chronological filters ('recent' or 'updated'), got '${options.filter}'.`
-    );
-  }
-
-  const queryKey: ScrapeQueryKey = {
-    filter: options.filter,
-    languages: options.languages,
-    reviewType: options.reviewType,
-    purchaseType: options.purchaseType,
-  };
+  validateFetchOptions(options);
 
   using db = new ReviewsDatabase(options.dbPath);
-  const existingState = db.getScrapeState(options.appid, queryKey);
-  const alreadyCompleted = !options.fresh && !options.refresh && existingState?.status === "completed";
-
-  let initialCursor = "*";
-  let resumed = false;
-  let modeLabel = "Full ingest";
-
-  if (options.fresh) {
-    modeLabel = "Fresh restart";
-    db.resetScrapeState(options.appid, queryKey);
-  } else if (options.refresh) {
-    modeLabel = "Refresh (newest first)";
-    if (existingState?.refresh_cursor) {
-      modeLabel = "Refresh (resuming interrupted refresh)";
-      initialCursor = existingState.refresh_cursor;
-    }
-  } else if (alreadyCompleted) {
-    modeLabel = "Already complete";
-  } else if (existingState?.status === "in_progress" && existingState.next_cursor) {
-    const savedPages = existingState.pages_fetched;
-    modeLabel = `Resume (after ${formatCount(savedPages)} saved ${savedPages === 1 ? "page" : "pages"})`;
-    initialCursor = existingState.next_cursor;
-    resumed = true;
-  }
-
+  const plan = prepareFetch(db, options);
   const cachedName = db.getAppName(options.appid);
-  const appName = formatAppName(cachedName);
-  const appLabel = appName === null ? `App ID ${options.appid}` : `${appName} (App ID ${options.appid})`;
   const storedAtStart = db.countReviews(options.appid);
-  const savedEstimate = existingState?.total_matching ?? undefined;
-
-  console.log(`Steam reviews for ${appLabel}`);
-  console.log(`  Mode:           ${modeLabel}`);
-  console.log(
-    `  Scope:          ${options.filter} · language ${options.languages.join(", ")} · recommendation ${options.reviewType} · purchase ${options.purchaseType}`
-  );
-  console.log(`  Stored locally: ${formatCount(storedAtStart)} reviews for this app`);
-  if (savedEstimate !== undefined && savedEstimate >= 0) {
-    console.log(`  Steam estimate: ~${formatCount(savedEstimate)} matching reviews (last fetch)`);
+  for (const message of formatFetchHeader(options, plan, cachedName, storedAtStart)) {
+    console.log(message);
   }
-  console.log(`  Run limit:      ${options.limit === 0 ? "Unlimited" : formatCount(options.limit)}`);
-  console.log(`  Request delay:  ${formatCount(options.delayMs)} ms`);
-  console.log(`  Database:       ${options.dbPath}`);
-  if (options.exportPath !== undefined) {
-    console.log(`  Export:         ${options.exportPath} (all stored reviews for this app, after successful fetch)`);
-  }
-  console.log("--------------------------------------------------");
 
-  if (alreadyCompleted) {
+  let run = createFetchRun();
+  if (plan.mode.kind === "completed") {
     console.log("Use --refresh to fetch newest reviews, or --fresh to restart from page 1.");
-    return {
-      pagesFetched: 0,
-      inserted: 0,
-      updated: 0,
-      unchanged: 0,
-      totalInDbForApp: storedAtStart,
-      interrupted: false,
-      stoppedEarlyOnRefresh: false,
-      alreadyCompleted: true,
-    };
+    return summarizeFetch(run, storedAtStart, false, true);
   }
 
   const client = options.client ?? new SteamReviewsClient(options.apiKey);
-  const trackStored = !options.refresh && !options.fresh && options.limit === 0;
-  const storedMatchingAtStart = trackStored ? db.countReviewsForQuery(options.appid, queryKey) : 0;
-  const startTime = performance.now();
-  const progressSamples = [{ time: startTime, completed: storedMatchingAtStart, fetched: 0 }];
-
-  let pagesFetched = 0;
-  let totalInserted = 0;
-  let totalUpdated = 0;
-  let totalUnchanged = 0;
-  let totalYieldedThisRun = 0;
-  let stoppedEarlyOnRefresh = false;
-  let sawTerminalCursor = false;
+  const storedMatchingAtStart = plan.trackStored ? db.countReviewsForQuery(options.appid, plan.queryKey) : 0;
+  let progress = createProgressState(performance.now(), storedMatchingAtStart);
   let needsAppName = cachedName === null;
-  let sawLiveEstimate = false;
-  let lastTotalMatching: number | undefined;
-  let lastQuerySummary: QuerySummary | undefined;
 
   for await (const page of client.iteratePages({
     appid: options.appid,
     limit: options.limit,
     delayMs: options.delayMs,
-    initialCursor,
+    initialCursor: plan.mode.initialCursor,
     filter: options.filter,
     languages: options.languages,
     review_type: options.reviewType,
     purchase_type: options.purchaseType,
     signal: options.signal,
   })) {
-    pagesFetched++;
-    totalYieldedThisRun += page.reviews.length;
-    lastTotalMatching = page.totalMatching ?? lastTotalMatching;
-    lastQuerySummary = page.querySummary ?? lastQuerySummary;
-
     const isLastPageFromApi = !page.nextCursor || page.nextCursor === page.cursor;
-    if (isLastPageFromApi) {
-      sawTerminalCursor = true;
-    }
+    const batch = persistPage(db, options, plan, page, isLastPageFromApi);
+    run = recordPage(run, page, batch, isLastPageFromApi);
 
-    const batchResult = options.refresh
-      ? db.saveRefreshPage({
-          appid: options.appid,
-          queryKey,
-          records: page.reviews,
-          refreshCursor: isLastPageFromApi ? undefined : page.nextCursor,
-          querySummary: page.querySummary,
-          totalMatching: page.totalMatching,
-        })
-      : db.savePage({
-          appid: options.appid,
-          queryKey,
-          records: page.reviews,
-          nextCursor: isLastPageFromApi ? undefined : page.nextCursor,
-          status: isLastPageFromApi ? "completed" : "in_progress",
-          querySummary: page.querySummary,
-          totalMatching: page.totalMatching,
-        });
-
-    totalInserted += batchResult.inserted;
-    totalUpdated += batchResult.updated;
-    totalUnchanged += batchResult.unchanged;
-
-    if (!sawLiveEstimate && page.totalMatching !== undefined && page.totalMatching >= 0) {
-      sawLiveEstimate = true;
-      if (page.totalMatching !== savedEstimate) {
-        console.log(`Steam estimate: ~${formatCount(page.totalMatching)} matching reviews`);
-      }
-    }
-
-    const pageLog =
-      `[Page ${page.pageNumber}] Fetched ${formatCount(page.fetchedCount)}` +
-      ` (+${formatCount(batchResult.inserted)} new, ${formatCount(batchResult.updated)} updated, ${formatCount(batchResult.unchanged)} unchanged)`;
-    if (options.refresh) {
-      const elapsed = ((performance.now() - startTime) / 1000).toFixed(1);
-      console.log(`${pageLog} | ${elapsed}s elapsed`);
-    } else {
-      const completed = trackStored ? db.countReviewsForQuery(options.appid, queryKey) : totalYieldedThisRun;
-      const time = performance.now();
-      progressSamples.push({ time, completed, fetched: totalYieldedThisRun });
-      if (progressSamples.length > ETA_WINDOW_PAGES + 1) progressSamples.shift();
-
-      const target = options.limit || (lastTotalMatching ?? savedEstimate);
-      const label = trackStored ? "stored" : options.limit > 0 ? "fetched this run" : "scanned this run";
-      let progress = `${formatCount(completed)} ${label}`;
-      if (target !== undefined && target > 0) {
-        const percent = ((completed / target) * 100).toFixed(1);
-        progress += options.limit > 0 ? ` (${percent}%)` : ` (~${percent}%)`;
-      }
-
-      const oldestSample = progressSamples[0]!;
-      const gained = completed - oldestSample.completed;
-      const fetched = totalYieldedThisRun - oldestSample.fetched;
-      const elapsedSeconds = (time - oldestSample.time) / 1000;
-      // Coverage advances slowly when a resumed run mostly encounters reviews already in SQLite.
-      if (
-        target !== undefined && target > completed &&
-        pagesFetched >= ETA_WINDOW_PAGES && gained > 0 && gained * 2 >= fetched &&
-        elapsedSeconds > 0 && page.reviews.length > 0 && !isLastPageFromApi && !options.signal?.aborted
-      ) {
-        const secondsRemaining = (target - completed) * elapsedSeconds / gained;
-        progress += ` | ETA ~${formatEta(secondsRemaining)}`;
-      }
-      console.log(`${pageLog} | ${progress}`);
-    }
+    const completed = plan.trackStored ? db.countReviewsForQuery(options.appid, plan.queryKey) : run.totalYielded;
+    const update = calculateProgress(progress, {
+      options,
+      plan,
+      page,
+      batch,
+      run,
+      completed,
+      now: performance.now(),
+      isLastPageFromApi,
+      interrupted: Boolean(options.signal?.aborted),
+    });
+    progress = update.state;
+    for (const message of update.messages) console.log(message);
 
     if (needsAppName && page.reviews.length > 0 && !options.signal?.aborted) {
       needsAppName = false;
-      const name = await fetchAppName(options.appid, options.signal);
-      if (name !== null) {
-        db.saveAppName(options.appid, name);
-        const displayName = formatAppName(name);
-        if (displayName !== null) console.log(`App: ${displayName} (App ID ${options.appid})`);
-      }
+      await cacheAppName(db, options.appid, options.signal);
     }
 
-    if (options.refresh && page.reviews.length > 0) {
-      const reachedSeenBoundary =
-        options.filter === "recent"
-          ? batchResult.inserted === 0
-          : batchResult.inserted === 0 && batchResult.updatedTimestampCount === 0;
-
-      if (reachedSeenBoundary) {
-        db.clearRefreshCursor(options.appid, queryKey);
-        stoppedEarlyOnRefresh = true;
-        console.log("Reached already-stored reviews; stopping refresh early.");
-        break;
-      }
+    if (shouldStopRefresh(options, page, batch)) {
+      db.clearRefreshCursor(options.appid, plan.queryKey);
+      run = { ...run, stoppedEarlyOnRefresh: true };
+      console.log("Reached already-stored reviews; stopping refresh early.");
+      break;
     }
   }
 
   const interrupted = Boolean(options.signal?.aborted);
-  const hitLimitBeforeEnd =
-    options.limit > 0 && totalYieldedThisRun >= options.limit && !sawTerminalCursor;
+  finalizeFetch(db, options, plan, run, interrupted);
 
-  if (options.refresh) {
-    if (!interrupted && !hitLimitBeforeEnd && !stoppedEarlyOnRefresh) {
-      db.clearRefreshCursor(options.appid, queryKey);
-    }
-  } else if (!interrupted && !hitLimitBeforeEnd) {
-    const totalStoredForQuery = db.countReviewsForQuery(options.appid, queryKey);
-    const suspectedStaleCursor =
-      resumed &&
-      pagesFetched === 0 &&
-      existingState?.total_matching !== null &&
-      existingState?.total_matching !== undefined &&
-      totalStoredForQuery < existingState.total_matching;
-
-    if (suspectedStaleCursor) {
-      console.warn(
-        `Warning: Resumed cursor returned 0 reviews while DB has ${totalStoredForQuery} / ~${existingState.total_matching} matching this query. The saved cursor may have expired; leaving state as in_progress. Re-run with --fresh to restart safely.`
-      );
-    } else {
-      db.markScrapeCompleted(
-        options.appid,
-        queryKey,
-        lastTotalMatching,
-        lastQuerySummary
-      );
-    }
+  const summary = summarizeFetch(run, db.countReviews(options.appid), interrupted);
+  for (const message of formatFetchSummary(options, summary, performance.now() - progress.startTime)) {
+    console.log(message);
   }
-
-  const totalInDbForApp = db.countReviews(options.appid);
-  const elapsedSeconds = ((performance.now() - startTime) / 1000).toFixed(2);
-
-  console.log("--------------------------------------------------");
-  if (interrupted) {
-    console.log(`Paused cleanly after ${elapsedSeconds}s (progress saved in SQLite).`);
-    console.log(`Re-run the same command to resume from the last committed page.`);
-  } else {
-    console.log(`Completed in ${elapsedSeconds}s.`);
-  }
-  console.log(
-    `Run summary:   +${totalInserted} new, ~${totalUpdated} updated, =${totalUnchanged} unchanged`
-  );
-  console.log(`Total in DB:   ${totalInDbForApp} reviews for App ID ${options.appid}`);
-  console.log(`Database file: ${options.dbPath}`);
-
-  return {
-    pagesFetched,
-    inserted: totalInserted,
-    updated: totalUpdated,
-    unchanged: totalUnchanged,
-    totalInDbForApp,
-    interrupted,
-    stoppedEarlyOnRefresh,
-    alreadyCompleted: false,
-  };
+  return summary;
 }
