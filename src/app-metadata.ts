@@ -21,8 +21,8 @@ export async function fetchAppName(appid: number, signal?: AbortSignal): Promise
           l: "english",
           filters: "basic",
         },
-        timeout: 3_000,
-        totalTimeout: 10_000,
+        timeout: 10_000,
+        totalTimeout: 30_000,
         retry: {
           limit: 2,
           retryOnTimeout: true,
