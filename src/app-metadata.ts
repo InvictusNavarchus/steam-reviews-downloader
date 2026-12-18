@@ -1,4 +1,5 @@
 import { stripANSI } from "bun";
+import ky from "ky";
 import { z } from "zod";
 
 const appDetailsSchema = z.object({
@@ -12,16 +13,21 @@ export function formatAppName(name: string | null): string | null {
 }
 
 export async function fetchAppName(appid: number, signal?: AbortSignal): Promise<string | null> {
-  const url = new URL("https://store.steampowered.com/api/appdetails");
-  url.search = new URLSearchParams({ appids: String(appid), l: "english", filters: "basic" }).toString();
-  const timeout = AbortSignal.timeout(5_000);
-
   try {
-    const response = await fetch(url, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
-    if (!response.ok) return null;
+    const result = await ky
+      .get("https://store.steampowered.com/api/appdetails", {
+        searchParams: {
+          appids: String(appid),
+          l: "english",
+          filters: "basic",
+        },
+        totalTimeout: 5_000,
+        retry: 0,
+        signal,
+      })
+      .json(storeResponseSchema);
 
-    const result = storeResponseSchema.safeParse(await response.json());
-    return result.success ? result.data[appid]?.data.name ?? null : null;
+    return result[appid]?.data.name ?? null;
   } catch {
     return null;
   }

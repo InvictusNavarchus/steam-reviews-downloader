@@ -365,8 +365,8 @@ describe("SQLite CLI Pipeline", () => {
 
     const requestedAppIds: string[] = [];
     const originalFetch = globalThis.fetch;
-    globalThis.fetch = (async (input: URL) => {
-      const appid = input.searchParams.get("appids") ?? "";
+    globalThis.fetch = (async (input: Request) => {
+      const appid = new URL(input.url).searchParams.get("appids") ?? "";
       requestedAppIds.push(appid);
       return Response.json({
         [appid]: appid === "202" ? { success: false } : { success: true, data: { name: `Game ${appid}` } },
