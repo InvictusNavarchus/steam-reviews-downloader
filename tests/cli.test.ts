@@ -410,34 +410,77 @@ describe("SQLite CLI Pipeline", () => {
     expect(output).toMatch(/^- +404 +1 /m);
   });
 
-  test("shows review counts and scrape progress in aligned tables", () => {
+  test("shows a consolidated app overview and detailed statistics for one app", () => {
     const dir = createTempDir();
     const appid = 4197610;
+    const dbPath = join(dir, "reviews.sqlite");
     const queryKey: ScrapeQueryKey = { filter: "recent", languages: ["all"], reviewType: "all", purchaseType: "all" };
     {
-      using db = new ReviewsDatabase(join(dir, "reviews.sqlite"));
+      using db = new ReviewsDatabase(dbPath);
       db.saveAppName(appid, "図書館 Librarian: Tidy Up the Arcane Library!");
       db.savePage({
         appid,
         queryKey,
         records: [
           reviewFixture("1", 1_777_507_200),
-          reviewFixture("2", 1_796_169_600, { voted_up: false }),
+          reviewFixture("2", 1_796_169_600, { language: "spanish", voted_up: false }),
         ],
         status: "completed",
         totalMatching: 32_681,
       });
       db.saveRefreshPage({ appid, queryKey, records: [], refreshCursor: "next" });
+      db.savePage({
+        appid,
+        queryKey: { ...queryKey, languages: ["english"], reviewType: "positive", purchaseType: "steam" },
+        records: [],
+        status: "in_progress",
+        nextCursor: "next",
+        totalMatching: 4,
+      });
+      db.upsertBatch(101, [reviewFixture("3", 1_796_169_600)]);
+      db.saveAppName(101, "Small Game");
+      db.markScrapeCompleted(202, queryKey, 0);
+    }
+    {
+      using db = new Database(dbPath);
+      db.run("UPDATE scrape_state SET updated_at = ? WHERE appid = ? AND languages = 'all'", [1_796_256_000, appid]);
+      db.run("UPDATE scrape_state SET updated_at = ? WHERE appid = ? AND languages = 'english'", [1_796_083_200, appid]);
     }
 
     const result = runCli(dir, "stats");
     expect(result.exitCode).toBe(0);
     const output = result.stdout.toString();
-    expect(output).toMatch(/^App +App ID +Reviews +Pos\. +Neg\. +Positive +Langs +Review dates$/m);
-    expect(output).toMatch(/^図書館 Librarian: Tidy Up the +4197610 +2 +1 +1 +50\.0% +1 +2026-04-30 to 2026-12-02$/m);
-    expect(output).toContain("\nArcane Library!\n");
-    expect(output).toMatch(/^4197610 +completed +recent +all +all +all +1 +32,681 +\d{4}-\d{2}-\d{2}$/m);
-    expect(output).toMatch(/^ +refresh pending$/m);
+    expect(output).toContain("3 apps · 3 reviews · 2 apps with fetch records");
+    expect(output).toMatch(/^App +App ID +Reviews +Positive +Langs +Last review +Last fetch +Fetch status$/m);
+    expect(output).toMatch(/^図書館 Librarian:.*… +4197610 +2 +50\.0% +2 +2026-12-02 +2026-12-03 +Refresh pending$/m);
+    expect(output).toMatch(/^Small Game +101 +1 +100\.0% +1 +2026-12-02 +- +No record$/m);
+    expect(output).toMatch(/^- +202 +0 +- +0 +- +\d{4}-\d{2}-\d{2} +Completed$/m);
+    expect(output.indexOf("4197610")).toBeLessThan(output.indexOf("Small Game"));
+    expect(output.match(/4197610/g)).toHaveLength(1);
+
+    const detailed = runCli(dir, "stats", "--appid", String(appid));
+    expect(detailed.exitCode).toBe(0);
+    const details = detailed.stdout.toString();
+    expect(details).toContain("図書館 Librarian: Tidy Up the Arcane Library! (App ID 4197610)");
+    expect(details).toMatch(/^Positive +1 \(50\.0%\)$/m);
+    expect(details).toMatch(/^Negative +1 \(50\.0%\)$/m);
+    expect(details).toMatch(/^Review dates +2026-04-30 to 2026-12-02$/m);
+    expect(details).toMatch(/^english +1 +50\.0%$/m);
+    expect(details).toMatch(/^spanish +1 +50\.0%$/m);
+    expect(details).toContain("recent · language all · recommendation all · purchase all");
+    expect(details).toContain("Completed (refresh pending)");
+    expect(details).toMatch(/^  Stored matching +2$/m);
+    expect(details).toMatch(/^  Steam estimate +32,681$/m);
+    expect(details).toMatch(/^  Pages fetched +1$/m);
+    expect(details).toContain("recent · language english · recommendation positive · purchase steam");
+    expect(details).toMatch(/^  Status +In progress$/m);
+    expect(details).toMatch(/^  Stored matching +1$/m);
+    expect(details).toMatch(/^  Steam estimate +4$/m);
+    expect(details).not.toContain("Small Game");
+
+    expect(runCli(dir, "stats", "--appid", "101").stdout.toString()).toContain("No fetch records for this app.");
+    expect(runCli(dir, "stats", "--appid", "202").stdout.toString()).toMatch(/^Stored reviews +0$/m);
+    expect(runCli(dir, "stats", "--appid", "303").stdout.toString()).toContain("No reviews or fetch records for App ID 303.");
   });
 
   test("resumes an interrupted fetch from saved cursor and skips when already completed", async () => {

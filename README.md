@@ -25,7 +25,16 @@ Full and resumed fetches show the share of Steam's estimated total already store
 
 ## See which apps are stored
 
-`stats` shows stored review counts, ratings, languages, and date ranges in a table, followed by scrape progress when available. `fetch` looks up and caches the Steam Store name when it saves reviews for an app without a name. Name lookups retry transient request failures up to twice, with a ten-second timeout per attempt and a thirty-second overall timeout. If a lookup fails, the command warns and apps with unavailable names are shown by App ID.
+`stats` shows a database-wide summary and one row per app, sorted by stored review count. Each row includes the positive review percentage, number of languages, latest review date, and saved fetch date and status. Apps with no saved fetch query show `No record`; interrupted refreshes show `Refresh pending`. The fetch date and status describe the most recently updated query for that app, including any filters it used.
+
+```bash
+bun run start stats
+bun run start stats --appid 3263320
+```
+
+With `--appid`, stats shows the full app name, positive and negative review counts, review date range, language distribution, and all saved fetch queries. Each query shows its filters, status, update date, fetched pages, Steam's saved estimate, and the current stored review count matching its language, recommendation, and purchase filters.
+
+`fetch` looks up and caches the Steam Store name when it saves reviews for an app without a name. Name lookups retry transient request failures up to twice, with a ten-second timeout per attempt and a thirty-second overall timeout. If a lookup fails, the command warns and apps with unavailable names are shown by App ID.
 
 Run this command to fill in names for reviews already in the database, including imports.
 

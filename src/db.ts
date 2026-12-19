@@ -901,6 +901,18 @@ export class ReviewsDatabase implements Disposable {
       .all(...params);
   }
 
+  getReviewLanguageCounts(appid: number): { language: string; count: number }[] {
+    return this.db
+      .query<{ language: string; count: number }, [number]>(
+        `SELECT language, COUNT(*) AS count
+         FROM reviews
+         WHERE appid = ?
+         GROUP BY language
+         ORDER BY count DESC, language ASC`
+      )
+      .all(appid);
+  }
+
   listScrapeStates(appid?: number): ScrapeState[] {
     if (appid !== undefined) {
       return this.db
