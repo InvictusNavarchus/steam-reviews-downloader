@@ -14,15 +14,21 @@ The first command lists stored apps and their latest fetch records. The second r
 Inspect the live database schema if necessary.
 
 ```sh
-bun run --silent start query "SELECT name, type FROM sqlite_schema WHERE type IN ('table', 'view') ORDER BY name"
-bun run --silent start query "PRAGMA table_info(reviews)"
+sqlite3 -readonly -json ./reviews.sqlite "SELECT name, type FROM sqlite_schema WHERE type IN ('table', 'view') ORDER BY name"
+sqlite3 -readonly -json ./reviews.sqlite "PRAGMA table_info(reviews)"
 ```
 
 ## Retrieve structured results
 
-Prefer small SQL aggregates and bounded samples of review text. The built-in `query` command supports multiline SQL via stdin and uses Bun's SQLite library with FTS5. It returns an object with `columns`, `rows`, and `truncated`. Check `truncated` before treating a returned row set as complete.
+Use `sqlite3 -readonly -json` for machine-readable SQL queries, including multiline SQL via stdin. Prefer small aggregates and bounded samples of review text. Specify SQL `LIMIT` clauses and count the matching population separately when retrieving samples. On Fedora's CLI, a query returning zero rows produces empty stdout with a successful exit status.
 
-An FTS5-enabled SQLite CLI also supports direct read-only queries and JSON output. Check which executable the shell resolves with `command -v sqlite3`. On Fedora, the distribution's `sqlite` package includes FTS5. If the CLI cannot access `reviews_fts`, use the project's `query` command.
+Check which executable the shell resolves with `command -v sqlite3`. Fedora's `sqlite` package includes FTS5. If the current shell still resolves the Android SDK binary, invoke `/usr/bin/sqlite3` directly.
+
+```sh
+sqlite3 -readonly -json ./reviews.sqlite "SELECT sqlite_compileoption_used('ENABLE_FTS5') AS fts5;"
+```
+
+An FTS5-enabled build returns `1`.
 
 ```sh
 sqlite3 -readonly -json ./reviews.sqlite <<'SQL'
@@ -39,7 +45,7 @@ SQL
 Search player text using `review :` to restrict FTS5 to that column. A single keyword may miss word variants. Combine prefixes, synonyms, and quoted phrases. For example, `crash*` matches words beginning with "crash", while `"stops responding"` searches for that phrase. Consult [SQLite's FTS5 syntax](https://www.sqlite.org/fts5.html#full_text_query_syntax) for additional operators.
 
 ```sh
-bun run --silent start query <<'SQL'
+sqlite3 -readonly -json ./reviews.sqlite <<'SQL'
 SELECT
   r.recommendationid,
   r.language,
@@ -59,7 +65,7 @@ SQL
 Read the complete reviews before assigning themes. Ranked search is useful for discovery, and random sampling is useful for checking recurring issues. Repeat the same filters when measuring how many reviews matched.
 
 ```sh
-bun run --silent start query <<'SQL'
+sqlite3 -readonly -json ./reviews.sqlite <<'SQL'
 WITH eligible AS (
   SELECT rowid
   FROM reviews
@@ -85,7 +91,7 @@ Report this percentage as a keyword match rate. Themes can be expressed using sy
 For a random sample within a topic, retrieve complete review bodies and keep their IDs.
 
 ```sh
-bun run --silent start query <<'SQL'
+sqlite3 -readonly -json ./reviews.sqlite <<'SQL'
 SELECT r.recommendationid, r.timestamp_created, r.voted_up, r.review
 FROM reviews_fts
 JOIN reviews AS r ON r.rowid = reviews_fts.rowid
@@ -101,7 +107,7 @@ SQL
 To compare positive and negative reviews, a stratified sample provides up to ten nonempty reviews per recommendation group.
 
 ```sh
-bun run --silent start query <<'SQL'
+sqlite3 -readonly -json ./reviews.sqlite <<'SQL'
 WITH sample AS (
   SELECT recommendationid, voted_up, review,
          ROW_NUMBER() OVER (PARTITION BY voted_up ORDER BY random()) AS sample_rank
@@ -123,7 +129,7 @@ Record the filters, sample size, sampled review IDs, and sampling method. Random
 Group recommendation counts by creation month, in UTC, using known recommendation values. Interpret the final month in light of its partial collection window and the saved fetch date.
 
 ```sh
-bun run --silent start query <<'SQL'
+sqlite3 -readonly -json ./reviews.sqlite <<'SQL'
 SELECT
   strftime('%Y-%m', timestamp_created, 'unixepoch') AS review_month,
   COUNT(*) AS reviews,
@@ -140,7 +146,7 @@ SQL
 Use playtime at review for playtime comparisons. Playtime is stored in minutes. This example keeps unavailable values in an explicit group and reports the size of each cohort.
 
 ```sh
-bun run --silent start query <<'SQL'
+sqlite3 -readonly -json ./reviews.sqlite <<'SQL'
 WITH cohorts AS (
   SELECT voted_up,
     CASE

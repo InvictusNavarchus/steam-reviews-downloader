@@ -81,19 +81,18 @@ For direct SQLite queries, use `apps` for cached app names, `reviews` for review
 
 ## Query stored reviews
 
-Run a read-only SQL statement using the built-in SQLite driver, including FTS5 searches.
+Use an FTS5-enabled SQLite CLI with `-readonly -json` for machine-readable SQL queries.
 
 ```bash
-bun run start query "SELECT appid, COUNT(*) AS reviews FROM reviews GROUP BY appid"
-bun run start query --limit 5 <<'SQL'
+sqlite3 -readonly -json ./reviews.sqlite "SELECT appid, COUNT(*) AS reviews FROM reviews GROUP BY appid"
+sqlite3 -readonly -json ./reviews.sqlite <<'SQL'
 SELECT recommendationid, review
 FROM reviews
 WHERE appid = 3263320 AND voted_up = 0
 ORDER BY timestamp_created DESC
+LIMIT 5;
 SQL
 ```
-
-The command accepts a single read-only statement that returns rows, with unique result column names. Filter by App ID in SQL. It returns JSON containing `columns`, `rows`, and `truncated`. By default it returns at most 100 rows. Set `--limit` to change the cap (0 = unlimited), and check `truncated` before treating the output as complete. Integers outside JavaScript's safe integer range are returned as decimal strings, and binary values as hexadecimal strings.
 
 See the [review analysis guide](docs/review-analysis.md) for examples of coverage checks, full-text searches, sampling, and recommendation trends.
 
