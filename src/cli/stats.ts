@@ -4,7 +4,7 @@ import { stringWidth } from "bun";
 import { resolve } from "node:path";
 import type { CAC } from "cac";
 import { fetchAppName, formatAppName } from "../app-metadata.ts";
-import type { AppStats, ReviewsDatabase, ScrapeState } from "../db.ts";
+import { type AppStats, ReviewsDatabase, type ReviewsReader, type ScrapeState } from "../db.ts";
 import { type DatabaseOptions, parseAppId, readBooleanFlag, readTextOption } from "./args.ts";
 import { openSourceDatabase } from "./source-db.ts";
 
@@ -138,7 +138,7 @@ function printOverview(apps: AppStats[], latestStates: Map<number, ScrapeState>)
   console.log("Run stats --appid <id> for review details and all saved fetch queries.");
 }
 
-function printAppDetails(db: ReviewsDatabase, app: AppStats, states: ScrapeState[]): void {
+function printAppDetails(db: ReviewsReader, app: AppStats, states: ScrapeState[]): void {
   const name = formatAppName(app.name);
   console.log(`\n${name ? `${name} (App ID ${app.appid})` : `App ID ${app.appid}`}`);
   console.log(`Stored reviews  ${formatCount(app.total_reviews)}`);
@@ -187,10 +187,10 @@ function printAppDetails(db: ReviewsDatabase, app: AppStats, states: ScrapeState
 }
 
 export async function runStats(options: StatsCommandOptions): Promise<void> {
-  using db = openSourceDatabase(options.dbPath);
+  using db = openSourceDatabase(options.dbPath, { writable: options.backfillAppNames });
   const stats = db.getAppStats(options.appid);
 
-  if (options.backfillAppNames) {
+  if (db instanceof ReviewsDatabase) {
     for (const app of stats) {
       if (app.name !== null) continue;
       const name = await fetchAppName(app.appid);

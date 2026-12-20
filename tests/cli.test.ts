@@ -305,6 +305,35 @@ describe("SQLite CLI Pipeline", () => {
     expect(readdirSync(dir)).toEqual([]);
   });
 
+  test("stats and export read legacy databases without running schema migrations", () => {
+    const dir = createTempDir();
+    const dbPath = join(dir, "reviews.sqlite");
+    {
+      using db = new ReviewsDatabase(dbPath);
+      db.savePage({
+        appid: 101,
+        queryKey: { filter: "recent", languages: ["all"], reviewType: "all", purchaseType: "all" },
+        records: [reviewFixture("1", 1000)],
+        status: "completed",
+      });
+      db.db.run("DROP TABLE apps");
+      db.db.run("ALTER TABLE scrape_state DROP COLUMN refresh_cursor");
+      db.db.run("DROP INDEX idx_reviews_app_stats");
+    }
+    using db = new Database(dbPath, { readonly: true });
+    const schema = db.query("SELECT name, sql FROM sqlite_schema ORDER BY name").all();
+    const schemaVersion = db.query("PRAGMA schema_version").get();
+
+    const stats = runCli(dir, "stats", "--appid", "101");
+    expect(stats.exitCode).toBe(0);
+    expect(stats.stdout.toString()).toContain("App ID 101");
+    expect(stats.stdout.toString()).toContain("Completed");
+    const exported = runCli(dir, "export", "101");
+    expect(exported.exitCode).toBe(0);
+    expect(db.query("SELECT name, sql FROM sqlite_schema ORDER BY name").all()).toEqual(schema);
+    expect(db.query("PRAGMA schema_version").get()).toEqual(schemaVersion);
+  });
+
   test("publishes an empty NDJSON export without replacing concurrent output", async () => {
     const dir = createTempDir();
     const dbPath = join(dir, "reviews.sqlite");

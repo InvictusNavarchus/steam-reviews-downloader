@@ -439,8 +439,232 @@ ON CONFLICT(appid, query_signature) DO UPDATE SET
   updated_at = excluded.updated_at
 `;
 
-export class ReviewsDatabase implements Disposable {
-  readonly db: Database;
+export class ReviewsReader implements Disposable {
+  constructor(readonly db: Database) {}
+
+  private hasTable(name: string): boolean {
+    return this.db.query("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?")
+      .get(name) !== null;
+  }
+
+  countReviews(appid?: number): number {
+    if (appid !== undefined) {
+      const row = this.db
+        .query<{ count: number }, [number]>(
+          "SELECT COUNT(*) AS count FROM reviews WHERE appid = ?"
+        )
+        .get(appid);
+      return row?.count ?? 0;
+    }
+    const row = this.db
+      .query<{ count: number }, []>("SELECT COUNT(*) AS count FROM reviews")
+      .get();
+    return row?.count ?? 0;
+  }
+
+  /**
+   * Counts stored reviews matching a specific scrape query's filters
+   * (language, reviewType, purchaseType).
+   */
+  countReviewsForQuery(appid: number, queryKey: ScrapeQueryKey): number {
+    const clauses: string[] = ["appid = ?"];
+    const params: SQLQueryBindings[] = [appid];
+
+    const normalizedLanguages = queryKey.languages
+      .map((lang) => lang.trim().toLowerCase())
+      .filter((lang) => lang.length > 0 && lang !== "all");
+
+    if (normalizedLanguages.length > 0) {
+      const placeholders = normalizedLanguages.map(() => "?").join(", ");
+      clauses.push(`LOWER(language) IN (${placeholders})`);
+      params.push(...normalizedLanguages);
+    }
+
+    if (queryKey.reviewType === "positive") {
+      clauses.push("voted_up = 1");
+    } else if (queryKey.reviewType === "negative") {
+      clauses.push("voted_up = 0");
+    }
+
+    if (queryKey.purchaseType === "steam") {
+      clauses.push("steam_purchase = 1");
+    } else if (queryKey.purchaseType === "non_steam") {
+      clauses.push("steam_purchase = 0");
+    }
+
+    const row = this.db
+      .query<{ count: number }, SQLQueryBindings[]>(
+        `SELECT COUNT(*) AS count FROM reviews WHERE ${clauses.join(" AND ")}`
+      )
+      .get(...params);
+    return row?.count ?? 0;
+  }
+
+  /**
+   * Streams { appid, rawJson } rows matching optional filters without loading all rows into memory.
+   */
+  *iterateExportRecords(
+    options: ExportFilterOptions = {}
+  ): Generator<ExportReviewRow, void, unknown> {
+    const clauses: string[] = [];
+    const params: SQLQueryBindings[] = [];
+
+    if (options.appid !== undefined) {
+      clauses.push("appid = ?");
+      params.push(options.appid);
+    }
+
+    if (options.language && options.language.toLowerCase() !== "all") {
+      clauses.push("language = ?");
+      params.push(options.language);
+    }
+
+    if (options.reviewType === "positive") {
+      clauses.push("voted_up = 1");
+    } else if (options.reviewType === "negative") {
+      clauses.push("voted_up = 0");
+    }
+
+    const whereClause = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    let limitClause = "";
+    if (options.limit !== undefined && options.limit > 0) {
+      limitClause = "LIMIT ?";
+      params.push(options.limit);
+    }
+
+    const sql = `
+      SELECT appid, raw_json
+      FROM reviews
+      ${whereClause}
+      ORDER BY appid ASC, timestamp_created DESC, recommendationid DESC
+      ${limitClause}
+    `;
+
+    const stmt = this.db.prepare<{ appid: number; raw_json: string }, SQLQueryBindings[]>(sql);
+    try {
+      for (const row of stmt.iterate(...params)) {
+        yield { appid: row.appid, rawJson: row.raw_json };
+      }
+    } finally {
+      stmt.finalize();
+    }
+  }
+
+  /**
+   * Streams raw_json strings matching optional filters without loading all rows into memory.
+   */
+  *iterateRawJson(options: ExportFilterOptions = {}): Generator<string, void, unknown> {
+    for (const row of this.iterateExportRecords(options)) {
+      yield row.rawJson;
+    }
+  }
+
+  /**
+   * Full-text search over review text and developer responses via FTS5.
+   */
+  searchReviews(
+    ftsQuery: string,
+    options: { appid?: number; limit?: number } = {}
+  ): SearchReviewResult[] {
+    const params: SQLQueryBindings[] = [ftsQuery];
+    let appFilter = "";
+
+    if (options.appid !== undefined) {
+      appFilter = "AND r.appid = ?";
+      params.push(options.appid);
+    }
+
+    const limit = options.limit && options.limit > 0 ? options.limit : 50;
+    params.push(limit);
+
+    return this.db
+      .query<SearchReviewResult, SQLQueryBindings[]>(
+        `SELECT
+           r.appid,
+           r.recommendationid,
+           r.language,
+           r.voted_up,
+           r.review,
+           r.developer_response,
+           r.timestamp_created,
+           bm25(reviews_fts) AS rank
+         FROM reviews_fts
+         JOIN reviews r ON r.rowid = reviews_fts.rowid
+         WHERE reviews_fts MATCH ?
+         ${appFilter}
+         ORDER BY rank
+         LIMIT ?`
+      )
+      .all(...params);
+  }
+
+  getAppName(appid: number): string | null {
+    if (!this.hasTable("apps")) return null;
+    return this.db.query<{ name: string }, [number]>("SELECT name FROM apps WHERE appid = ?")
+      .get(appid)?.name ?? null;
+  }
+
+  getAppStats(appid?: number): AppStats[] {
+    const params = appid === undefined ? [] : [appid];
+    const hasApps = this.hasTable("apps");
+    return this.db
+      .query<AppStats, number[]>(
+        `SELECT counts.*, ${hasApps ? "apps.name" : "NULL AS name"}
+         FROM (
+           SELECT
+             appid,
+             COUNT(*) AS total_reviews,
+             SUM(CASE WHEN voted_up = 1 THEN 1 ELSE 0 END) AS positive_reviews,
+             SUM(CASE WHEN voted_up = 0 THEN 1 ELSE 0 END) AS negative_reviews,
+             MIN(timestamp_created) AS earliest_created,
+             MAX(timestamp_created) AS latest_created,
+             COUNT(DISTINCT language) AS languages_count
+           FROM reviews
+           ${appid === undefined ? "" : "WHERE appid = ?"}
+           GROUP BY appid
+         ) AS counts
+         ${hasApps ? "LEFT JOIN apps ON apps.appid = counts.appid" : ""}
+         ORDER BY counts.appid ASC`
+      )
+      .all(...params);
+  }
+
+  getReviewLanguageCounts(appid: number): { language: string; count: number }[] {
+    return this.db
+      .query<{ language: string; count: number }, [number]>(
+        `SELECT language, COUNT(*) AS count
+         FROM reviews
+         WHERE appid = ?
+         GROUP BY language
+         ORDER BY count DESC, language ASC`
+      )
+      .all(appid);
+  }
+
+  listScrapeStates(appid?: number): ScrapeState[] {
+    if (!this.hasTable("scrape_state")) return [];
+    const states = appid !== undefined
+      ? this.db.query<ScrapeState, [number]>(
+          "SELECT * FROM scrape_state WHERE appid = ? ORDER BY updated_at DESC"
+        ).all(appid)
+      : this.db.query<ScrapeState, []>(
+          "SELECT * FROM scrape_state ORDER BY appid ASC, updated_at DESC"
+        ).all();
+
+    // Older databases may predate the refresh cursor column.
+    return states.map((state) => ({ ...state, refresh_cursor: state.refresh_cursor ?? null }));
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  [Symbol.dispose](): void {
+    this.close();
+  }
+}
+
+export class ReviewsDatabase extends ReviewsReader {
 
   private readonly selectExistingStmt;
   private readonly upsertReviewStmt;
@@ -451,7 +675,7 @@ export class ReviewsDatabase implements Disposable {
   private readonly upsertBatchTx;
 
   constructor(filename = "reviews.sqlite", { create = true } = {}) {
-    this.db = new Database(filename, { create, strict: true });
+    super(new Database(filename, { create, strict: true }));
     this.db.run("PRAGMA journal_mode = WAL;");
     this.db.run("PRAGMA synchronous = NORMAL;");
     this.db.run("PRAGMA busy_timeout = 5000;");
@@ -713,227 +937,11 @@ export class ReviewsDatabase implements Disposable {
       .run(appid, querySignature);
   }
 
-  countReviews(appid?: number): number {
-    if (appid !== undefined) {
-      const row = this.db
-        .query<{ count: number }, [number]>(
-          "SELECT COUNT(*) AS count FROM reviews WHERE appid = ?"
-        )
-        .get(appid);
-      return row?.count ?? 0;
-    }
-    const row = this.db
-      .query<{ count: number }, []>("SELECT COUNT(*) AS count FROM reviews")
-      .get();
-    return row?.count ?? 0;
-  }
-
-  /**
-   * Counts stored reviews matching a specific scrape query's filters
-   * (language, reviewType, purchaseType).
-   */
-  countReviewsForQuery(appid: number, queryKey: ScrapeQueryKey): number {
-    const clauses: string[] = ["appid = ?"];
-    const params: SQLQueryBindings[] = [appid];
-
-    const normalizedLanguages = queryKey.languages
-      .map((lang) => lang.trim().toLowerCase())
-      .filter((lang) => lang.length > 0 && lang !== "all");
-
-    if (normalizedLanguages.length > 0) {
-      const placeholders = normalizedLanguages.map(() => "?").join(", ");
-      clauses.push(`LOWER(language) IN (${placeholders})`);
-      params.push(...normalizedLanguages);
-    }
-
-    if (queryKey.reviewType === "positive") {
-      clauses.push("voted_up = 1");
-    } else if (queryKey.reviewType === "negative") {
-      clauses.push("voted_up = 0");
-    }
-
-    if (queryKey.purchaseType === "steam") {
-      clauses.push("steam_purchase = 1");
-    } else if (queryKey.purchaseType === "non_steam") {
-      clauses.push("steam_purchase = 0");
-    }
-
-    const row = this.db
-      .query<{ count: number }, SQLQueryBindings[]>(
-        `SELECT COUNT(*) AS count FROM reviews WHERE ${clauses.join(" AND ")}`
-      )
-      .get(...params);
-    return row?.count ?? 0;
-  }
-
-  /**
-   * Streams { appid, rawJson } rows matching optional filters without loading all rows into memory.
-   */
-  *iterateExportRecords(
-    options: ExportFilterOptions = {}
-  ): Generator<ExportReviewRow, void, unknown> {
-    const clauses: string[] = [];
-    const params: SQLQueryBindings[] = [];
-
-    if (options.appid !== undefined) {
-      clauses.push("appid = ?");
-      params.push(options.appid);
-    }
-
-    if (options.language && options.language.toLowerCase() !== "all") {
-      clauses.push("language = ?");
-      params.push(options.language);
-    }
-
-    if (options.reviewType === "positive") {
-      clauses.push("voted_up = 1");
-    } else if (options.reviewType === "negative") {
-      clauses.push("voted_up = 0");
-    }
-
-    const whereClause = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
-    let limitClause = "";
-    if (options.limit !== undefined && options.limit > 0) {
-      limitClause = "LIMIT ?";
-      params.push(options.limit);
-    }
-
-    const sql = `
-      SELECT appid, raw_json
-      FROM reviews
-      ${whereClause}
-      ORDER BY appid ASC, timestamp_created DESC, recommendationid DESC
-      ${limitClause}
-    `;
-
-    const stmt = this.db.prepare<{ appid: number; raw_json: string }, SQLQueryBindings[]>(sql);
-    try {
-      for (const row of stmt.iterate(...params)) {
-        yield { appid: row.appid, rawJson: row.raw_json };
-      }
-    } finally {
-      stmt.finalize();
-    }
-  }
-
-  /**
-   * Streams raw_json strings matching optional filters without loading all rows into memory.
-   */
-  *iterateRawJson(options: ExportFilterOptions = {}): Generator<string, void, unknown> {
-    for (const row of this.iterateExportRecords(options)) {
-      yield row.rawJson;
-    }
-  }
-
-  /**
-   * Full-text search over review text and developer responses via FTS5.
-   */
-  searchReviews(
-    ftsQuery: string,
-    options: { appid?: number; limit?: number } = {}
-  ): SearchReviewResult[] {
-    const params: SQLQueryBindings[] = [ftsQuery];
-    let appFilter = "";
-
-    if (options.appid !== undefined) {
-      appFilter = "AND r.appid = ?";
-      params.push(options.appid);
-    }
-
-    const limit = options.limit && options.limit > 0 ? options.limit : 50;
-    params.push(limit);
-
-    return this.db
-      .query<SearchReviewResult, SQLQueryBindings[]>(
-        `SELECT
-           r.appid,
-           r.recommendationid,
-           r.language,
-           r.voted_up,
-           r.review,
-           r.developer_response,
-           r.timestamp_created,
-           bm25(reviews_fts) AS rank
-         FROM reviews_fts
-         JOIN reviews r ON r.rowid = reviews_fts.rowid
-         WHERE reviews_fts MATCH ?
-         ${appFilter}
-         ORDER BY rank
-         LIMIT ?`
-      )
-      .all(...params);
-  }
-
-  getAppName(appid: number): string | null {
-    return this.db.query<{ name: string }, [number]>("SELECT name FROM apps WHERE appid = ?")
-      .get(appid)?.name ?? null;
-  }
-
   saveAppName(appid: number, name: string): void {
     this.db.run(
       `INSERT INTO apps (appid, name) VALUES (?, ?)
        ON CONFLICT(appid) DO UPDATE SET name = excluded.name`,
       [appid, name]
     );
-  }
-
-  getAppStats(appid?: number): AppStats[] {
-    const params = appid === undefined ? [] : [appid];
-    return this.db
-      .query<AppStats, number[]>(
-        `SELECT counts.*, apps.name
-         FROM (
-           SELECT
-             appid,
-             COUNT(*) AS total_reviews,
-             SUM(CASE WHEN voted_up = 1 THEN 1 ELSE 0 END) AS positive_reviews,
-             SUM(CASE WHEN voted_up = 0 THEN 1 ELSE 0 END) AS negative_reviews,
-             MIN(timestamp_created) AS earliest_created,
-             MAX(timestamp_created) AS latest_created,
-             COUNT(DISTINCT language) AS languages_count
-           FROM reviews
-           ${appid === undefined ? "" : "WHERE appid = ?"}
-           GROUP BY appid
-         ) AS counts
-         LEFT JOIN apps ON apps.appid = counts.appid
-         ORDER BY counts.appid ASC`
-      )
-      .all(...params);
-  }
-
-  getReviewLanguageCounts(appid: number): { language: string; count: number }[] {
-    return this.db
-      .query<{ language: string; count: number }, [number]>(
-        `SELECT language, COUNT(*) AS count
-         FROM reviews
-         WHERE appid = ?
-         GROUP BY language
-         ORDER BY count DESC, language ASC`
-      )
-      .all(appid);
-  }
-
-  listScrapeStates(appid?: number): ScrapeState[] {
-    if (appid !== undefined) {
-      return this.db
-        .query<ScrapeState, [number]>(
-          "SELECT * FROM scrape_state WHERE appid = ? ORDER BY updated_at DESC"
-        )
-        .all(appid);
-    }
-
-    return this.db
-      .query<ScrapeState, []>(
-        "SELECT * FROM scrape_state ORDER BY appid ASC, updated_at DESC"
-      )
-      .all();
-  }
-
-  close(): void {
-    this.db.close();
-  }
-
-  [Symbol.dispose](): void {
-    this.close();
   }
 }

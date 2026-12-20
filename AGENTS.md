@@ -4,7 +4,7 @@ Use the dataset the user specifies. Otherwise, start with `./reviews.sqlite` fro
 
 ## Query the data
 
-Open the database with `sqlite3 -readonly`. Use direct SQL for analysis because the downloader's database wrapper runs schema setup when opening an existing database. Keep analysis read-only unless the user requests a fetch, import, or refresh.
+Open the database with `sqlite3 -readonly` for direct SQL analysis. The `stats` and `export` commands also open existing databases read-only. Keep analysis read-only unless the user requests a fetch, import, refresh, or app-name backfill.
 
 To find stored games, their review counts, and their review date ranges, run this from the repository root:
 

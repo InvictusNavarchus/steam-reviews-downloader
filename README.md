@@ -13,7 +13,7 @@ bun run start stats --appid 3263320
 bun run start export 3263320 --output sample.json
 ```
 
-The default database is `./reviews.sqlite`. Use `--db <path>` on any command to select another database. `fetch` and `import` can create it. `fetch` starts with the newest reviews, includes all languages, and runs without a review limit by default.
+The default database is `./reviews.sqlite`. Use `--db <path>` on any command to select another database. `fetch` and `import` can create it. `stats` and `export` open existing databases read-only unless you explicitly request an app-name backfill with `stats`. `fetch` starts with the newest reviews, includes all languages, and runs without a review limit by default.
 
 Both `fetch` and `export` also accept `--appid 3263320` or `-a 3263320`.
 
