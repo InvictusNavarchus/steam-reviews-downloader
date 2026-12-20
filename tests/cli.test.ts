@@ -114,6 +114,7 @@ describe("SQLite CLI Pipeline", () => {
     const fetch = runCli(dir, "fetch", "--help");
     const exp = runCli(dir, "export", "--help");
     const stats = runCli(dir, "stats", "--help");
+    const query = runCli(dir, "query", "--help");
     expect(root.stdout.toString()).toContain("Commands:");
     expect(noArgs.stdout.toString()).toBe(root.stdout.toString());
     expect(fetch.stdout.toString()).toContain("--refresh");
@@ -124,6 +125,9 @@ describe("SQLite CLI Pipeline", () => {
     expect(exp.stdout.toString()).not.toContain("--refresh");
     expect(stats.stdout.toString()).toContain("--backfill-app-names");
     expect(stats.stdout.toString()).toContain("--format");
+    expect(query.exitCode).toBe(0);
+    expect(query.stdout.toString()).toContain("query [sql] [options]");
+    expect(query.stdout.toString()).toContain("--limit");
   });
 
   test("accepts positional and named fetch App IDs", () => {
@@ -334,6 +338,84 @@ describe("SQLite CLI Pipeline", () => {
     expect(exported.exitCode).toBe(0);
     expect(db.query("SELECT name, sql FROM sqlite_schema ORDER BY name").all()).toEqual(schema);
     expect(db.query("PRAGMA schema_version").get()).toEqual(schemaVersion);
+  });
+
+  test("query returns bounded JSON results from SQL arguments and stdin", () => {
+    const dir = createTempDir();
+    {
+      using db = new ReviewsDatabase(join(dir, "custom.sqlite"));
+      db.upsertBatch(101, [
+        reviewFixture("1", 1000, { review: "Crash report" }),
+        reviewFixture("2", 2000, { review: "Game crashing" }),
+        reviewFixture("3", 3000, { review: "No complaints" }),
+      ]);
+    }
+    const sql = "SELECT r.recommendationid, r.review FROM reviews_fts JOIN reviews r ON r.rowid = reviews_fts.rowid WHERE reviews_fts MATCH 'review : crash*' ORDER BY r.recommendationid";
+    const bounded = runCli(dir, "query", sql, "--db", "custom.sqlite", "--limit", "1");
+    expect(bounded.exitCode).toBe(0);
+    expect(JSON.parse(bounded.stdout.toString())).toEqual({
+      columns: ["recommendationid", "review"],
+      rows: [{ recommendationid: "1", review: "Crash report" }],
+      truncated: true,
+    });
+
+    const entry = join(import.meta.dir, "../src/index.ts");
+    const withStdin = Bun.spawnSync(
+      [process.execPath, "run", entry, "query", "--db", "custom.sqlite", "--limit", "2"],
+      { cwd: dir, stdin: Buffer.from(`\n${sql};\n-- trailing comment\n`) },
+    );
+    expect(withStdin.exitCode).toBe(0);
+    expect(JSON.parse(withStdin.stdout.toString())).toEqual({
+      columns: ["recommendationid", "review"],
+      rows: [
+        { recommendationid: "1", review: "Crash report" },
+        { recommendationid: "2", review: "Game crashing" },
+      ],
+      truncated: false,
+    });
+
+    const values = runCli(dir, "query", "SELECT 9223372036854775807 AS id, x'1234' AS bytes, NULL AS missing", "--db", "custom.sqlite");
+    expect(values.exitCode).toBe(0);
+    expect(JSON.parse(values.stdout.toString()).rows).toEqual([{ id: "9223372036854775807", bytes: "1234", missing: null }]);
+    const empty = runCli(dir, "query", "SELECT recommendationid FROM reviews WHERE appid = 999", "--db", "custom.sqlite");
+    expect(JSON.parse(empty.stdout.toString())).toEqual({ columns: ["recommendationid"], rows: [], truncated: false });
+    const manyRows = "WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < 101) SELECT n FROM numbers";
+    const defaultLimit = JSON.parse(runCli(dir, "query", manyRows, "--db", "custom.sqlite").stdout.toString());
+    expect(defaultLimit.rows).toHaveLength(100);
+    expect(defaultLimit.truncated).toBe(true);
+    const unlimited = JSON.parse(runCli(dir, "query", manyRows, "--db", "custom.sqlite", "--limit", "0").stdout.toString());
+    expect(unlimited.rows).toHaveLength(101);
+    expect(unlimited.truncated).toBe(false);
+  });
+
+  test("query refuses writes, additional statements, and missing source databases", () => {
+    const dir = createTempDir();
+    const dbPath = join(dir, "reviews.sqlite");
+    {
+      using db = new ReviewsDatabase(dbPath);
+      db.upsertBatch(101, [reviewFixture("1", 1000)]);
+    }
+    const attempts = [
+      ["UPDATE reviews SET review = 'changed' RETURNING review", "read-only"],
+      ["DROP TABLE reviews", "read-only"],
+      ["ATTACH DATABASE 'other.sqlite' AS other", "read-only"],
+      ["SELECT 1; DELETE FROM reviews", "single SQL statement"],
+      ["SELECT :unbound", "unbound parameters"],
+      ["SELECT 1 AS duplicate, 2 AS duplicate", "unique column names"],
+    ] as const;
+    for (const [sql, message] of attempts) {
+      const result = runCli(dir, "query", sql);
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr.toString()).toContain(message);
+      expect(result.stdout.toString()).toBe("");
+    }
+    const missing = runCli(dir, "query", "SELECT 1", "--db", "missing.sqlite");
+    expect(missing.exitCode).toBe(1);
+    expect(missing.stderr.toString()).toContain("Source database file not found");
+    expect(readdirSync(dir)).not.toContain("other.sqlite");
+    expect(readdirSync(dir)).not.toContain("missing.sqlite");
+    using db = new Database(dbPath, { readonly: true });
+    expect(db.query("SELECT review FROM reviews").all()).toEqual([{ review: "Review body 1" }]);
   });
 
   test("publishes an empty NDJSON export without replacing concurrent output", async () => {

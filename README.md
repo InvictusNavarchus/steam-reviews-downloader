@@ -79,6 +79,22 @@ bun run start import custom-dump.json --appid 3263320
 
 For direct SQLite queries, use `apps` for cached app names, `reviews` for review fields and original JSON, `reviews_fts` for text search, and `scrape_state` for saved progress. Join `apps` to `reviews` on `appid`.
 
+## Query stored reviews
+
+Run a read-only SQL statement using the built-in SQLite driver, including FTS5 searches.
+
+```bash
+bun run start query "SELECT appid, COUNT(*) AS reviews FROM reviews GROUP BY appid"
+bun run start query --limit 5 <<'SQL'
+SELECT recommendationid, review
+FROM reviews
+WHERE appid = 3263320 AND voted_up = 0
+ORDER BY timestamp_created DESC
+SQL
+```
+
+The command accepts a single read-only statement that returns rows, with unique result column names. Filter by App ID in SQL. It returns JSON containing `columns`, `rows`, and `truncated`. By default it returns at most 100 rows. Set `--limit` to change the cap (0 = unlimited), and check `truncated` before treating the output as complete. Integers outside JavaScript's safe integer range are returned as decimal strings, and binary values as hexadecimal strings.
+
 ## Help and development
 
 ```bash
