@@ -95,6 +95,8 @@ SQL
 
 The command accepts a single read-only statement that returns rows, with unique result column names. Filter by App ID in SQL. It returns JSON containing `columns`, `rows`, and `truncated`. By default it returns at most 100 rows. Set `--limit` to change the cap (0 = unlimited), and check `truncated` before treating the output as complete. Integers outside JavaScript's safe integer range are returned as decimal strings, and binary values as hexadecimal strings.
 
+See the [review analysis guide](docs/review-analysis.md) for examples of coverage checks, full-text searches, sampling, and recommendation trends.
+
 ## Help and development
 
 ```bash

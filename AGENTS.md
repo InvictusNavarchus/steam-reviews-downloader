@@ -4,12 +4,20 @@ Use the dataset the user specifies. Otherwise, start with `./reviews.sqlite` fro
 
 ## Query the data
 
-Open the database with `sqlite3 -readonly` for direct SQL analysis. The `stats` and `export` commands also open existing databases read-only. Keep analysis read-only unless the user requests a fetch, import, refresh, or app-name backfill.
+Keep analysis read-only unless the user requests a fetch, import, refresh, or app-name backfill. The project's `stats`, `export`, and `query` commands open existing databases read-only by default. For machine-readable analysis, start with:
+
+```sh
+bun run --silent start stats --format json
+bun run --silent start stats --appid 361420 --format json
+bun run --silent start query "SELECT COUNT(*) AS reviews FROM reviews"
+```
+
+Replace the example App ID with the game under analysis. The `query` command supports FTS5 and SQL via stdin. It returns JSON with `columns`, `rows`, and a `truncated` flag. Check this flag before treating retrieved rows as complete. See [docs/review-analysis.md](docs/review-analysis.md) for ready-to-run examples covering collection coverage, FTS5 topic counts, sampling, monthly trends, and playtime groups.
 
 To find stored games, their review counts, and their review date ranges, run this from the repository root:
 
 ```sh
-sqlite3 -readonly -header -column ./reviews.sqlite <<'SQL'
+sqlite3 -readonly -json ./reviews.sqlite <<'SQL'
 SELECT r.appid, a.name, COUNT(*) AS reviews,
        date(MIN(r.timestamp_created), 'unixepoch') AS first_review_utc,
        date(MAX(r.timestamp_created), 'unixepoch') AS last_review_utc
@@ -21,13 +29,14 @@ SQL
 ```
 
 - Scope game-specific queries by `appid`. Use `reviews.voted_up` for Steam's recommendation (`1` positive, `0` negative). Use `timestamp_created` for when a review was written and `timestamp_updated` for when it was last edited. Both are Unix seconds.
-- Use `reviews_fts` to find candidate reviews by topic. Join it to `reviews` on `rowid`, and use a column filter such as `reviews_fts MATCH 'review : music'` to search player comments. The index also contains `developer_response`. If `sqlite3` reports `no such module: fts5`, open the database directly with Bun's `bun:sqlite` using `{ readonly: true }` and run the same SQL.
+- Use `reviews_fts` to find candidate reviews by topic. Join it to `reviews` on `rowid`, and use a column filter such as `reviews_fts MATCH 'review : (crash* OR "stops responding")'` to search player comments. The index also contains `developer_response`. If `sqlite3` reports `no such module: fts5`, check which executable is on PATH or use `bun run --silent start query` with the SQL supplied via stdin.
 - Check `scrape_state` for the status and filters of relevant fetches, including language, recommendation, and purchase type. A completed fetch applies to its recorded query. Imported reviews may have no scrape state.
 
 ## Report findings
 
 - State the dataset, App ID, review count, date range, and filters used. Give the denominator for percentages and describe any known gaps in coverage.
 - Read the matched reviews in context before assigning themes. Describe how you sampled reviews and limit prevalence claims to the set you measured. Cite review IDs when quoting individual reviews.
+- Distinguish keyword match rates from themes verified by reading reviews. Preserve sampled review IDs and describe any stratification by recommendation, language, or time period.
 
 See [README.md](README.md) for fetch and export options and [src/db.ts](src/db.ts) for the database schema.
 Consult [docs/review-fields.md](docs/review-fields.md) for field meanings, units, missing values, and collection metadata.
