@@ -10,12 +10,14 @@ import { openSourceDatabase } from "./source-db.ts";
 
 interface StatsCliOptions extends DatabaseOptions {
   backfillAppNames?: unknown;
+  format?: unknown;
 }
 
 export interface StatsCommandOptions {
   dbPath: string;
   appid?: number;
   backfillAppNames?: boolean;
+  format?: "table" | "json";
 }
 
 interface TableColumn {
@@ -69,6 +71,7 @@ function printTable(columns: TableColumn[], rows: string[][]): void {
 export function registerStatsCommand(cli: CAC): void {
   cli.command("stats", "Show app overview or detailed stats with --appid")
     .usage("stats [options]")
+    .option("--format <format>", "Output format: table or json", { default: "table" })
     .option("--backfill-app-names", "Look up missing names for apps with stored reviews")
     .action(handleStatsCli);
 }
@@ -77,8 +80,12 @@ async function handleStatsCli(values: StatsCliOptions): Promise<void> {
   const dbPath = resolve(readTextOption(values.db, "--db"));
   const appid = values.appid === undefined ? undefined : parseAppId(values.appid);
   const backfillAppNames = readBooleanFlag(values.backfillAppNames, "--backfill-app-names");
+  const format = readTextOption(values.format, "--format").toLowerCase();
+  if (format !== "table" && format !== "json") {
+    throw new Error(`Invalid --format '${format}'. Choose table or json.`);
+  }
 
-  await runStats({ dbPath, appid, backfillAppNames });
+  await runStats({ dbPath, appid, backfillAppNames, format });
 }
 
 export function formatEpochDate(epoch: number | null): string {
@@ -89,6 +96,29 @@ export function formatEpochDate(epoch: number | null): string {
 
 function formatPercentage(count: number, total: number): string {
   return total > 0 ? `${((count / total) * 100).toFixed(1)}%` : "-";
+}
+
+function summarizeApp(app: AppStats) {
+  return {
+    ...app,
+    positive_percentage: app.total_reviews > 0 ? app.positive_reviews / app.total_reviews * 100 : null,
+    negative_percentage: app.total_reviews > 0 ? app.negative_reviews / app.total_reviews * 100 : null,
+  };
+}
+
+function summarizeFetch(state: ScrapeState) {
+  return {
+    filter: state.filter,
+    languages: state.languages.split(","),
+    review_type: state.review_type,
+    purchase_type: state.purchase_type,
+    status: state.status,
+    refresh_pending: Boolean(state.refresh_cursor),
+    pages_fetched: state.pages_fetched,
+    total_matching: state.total_matching,
+    started_at: state.started_at,
+    updated_at: state.updated_at,
+  };
 }
 
 function formatFetchStatus(state?: ScrapeState): string {
@@ -107,7 +137,6 @@ function printOverview(apps: AppStats[], latestStates: Map<number, ScrapeState>)
     return;
   }
 
-  apps.sort((a, b) => b.total_reviews - a.total_reviews || a.appid - b.appid);
   console.log();
   printTable(
     [
@@ -138,7 +167,26 @@ function printOverview(apps: AppStats[], latestStates: Map<number, ScrapeState>)
   console.log("Run stats --appid <id> for review details and all saved fetch queries.");
 }
 
-function printAppDetails(db: ReviewsReader, app: AppStats, states: ScrapeState[]): void {
+function getAppDetails(db: ReviewsReader, app: AppStats, states: ScrapeState[]) {
+  return {
+    ...summarizeApp(app),
+    languages: app.total_reviews > 0 ? db.getReviewLanguageCounts(app.appid) : [],
+    fetch_queries: states.map((state) => {
+      const fetch = summarizeFetch(state);
+      return {
+        ...fetch,
+        stored_matching: db.countReviewsForQuery(app.appid, {
+          filter: fetch.filter,
+          languages: fetch.languages,
+          reviewType: fetch.review_type,
+          purchaseType: fetch.purchase_type,
+        }),
+      };
+    }),
+  };
+}
+
+function printAppDetails(app: ReturnType<typeof getAppDetails>): void {
   const name = formatAppName(app.name);
   console.log(`\n${name ? `${name} (App ID ${app.appid})` : `App ID ${app.appid}`}`);
   console.log(`Stored reviews  ${formatCount(app.total_reviews)}`);
@@ -155,7 +203,7 @@ function printAppDetails(db: ReviewsReader, app: AppStats, states: ScrapeState[]
         { title: "Reviews", right: true },
         { title: "Share", right: true },
       ],
-      db.getReviewLanguageCounts(app.appid).map(({ language, count }) => [
+      app.languages.map(({ language, count }) => [
         language,
         formatCount(count),
         formatPercentage(count, app.total_reviews),
@@ -164,23 +212,17 @@ function printAppDetails(db: ReviewsReader, app: AppStats, states: ScrapeState[]
   }
 
   console.log("\nFetch queries");
-  if (states.length === 0) {
+  if (app.fetch_queries.length === 0) {
     console.log("No fetch records for this app.");
     return;
   }
 
-  for (const state of states) {
-    const queryKey = {
-      filter: state.filter,
-      languages: state.languages.split(","),
-      reviewType: state.review_type,
-      purchaseType: state.purchase_type,
-    };
+  for (const state of app.fetch_queries) {
     const status = state.status === "in_progress" ? "In progress" : "Completed";
-    console.log(`\n${state.filter} · language ${queryKey.languages.join(", ")} · recommendation ${state.review_type} · purchase ${state.purchase_type}`);
-    console.log(`  Status           ${state.refresh_cursor ? `${status} (refresh pending)` : status}`);
+    console.log(`\n${state.filter} · language ${state.languages.join(", ")} · recommendation ${state.review_type} · purchase ${state.purchase_type}`);
+    console.log(`  Status           ${state.refresh_pending ? `${status} (refresh pending)` : status}`);
     console.log(`  Last updated     ${formatEpochDate(state.updated_at)}`);
-    console.log(`  Stored matching  ${formatCount(db.countReviewsForQuery(app.appid, queryKey))}`);
+    console.log(`  Stored matching  ${formatCount(state.stored_matching)}`);
     console.log(`  Steam estimate   ${state.total_matching === null ? "-" : formatCount(state.total_matching)}`);
     console.log(`  Pages fetched    ${formatCount(state.pages_fetched)}`);
   }
@@ -221,16 +263,32 @@ export async function runStats(options: StatsCommandOptions): Promise<void> {
     }
   }
 
-  console.log(`Database: ${options.dbPath}`);
+  if (options.format !== "json") console.log(`Database: ${options.dbPath}`);
   if (options.appid !== undefined) {
     const app = appsById.get(options.appid);
-    if (app) {
-      printAppDetails(db, app, states);
+    const details = app ? getAppDetails(db, app, states) : null;
+    if (options.format === "json") {
+      console.log(JSON.stringify({ database: options.dbPath, appid: options.appid, app: details }));
+    } else if (details) {
+      printAppDetails(details);
     } else {
       console.log(`\nNo reviews or fetch records for App ID ${options.appid}.`);
     }
     return;
   }
 
-  printOverview([...appsById.values()], latestStates);
+  const apps = [...appsById.values()].sort((a, b) => b.total_reviews - a.total_reviews || a.appid - b.appid);
+  if (options.format === "json") {
+    console.log(JSON.stringify({
+      database: options.dbPath,
+      total_reviews: apps.reduce((total, app) => total + app.total_reviews, 0),
+      apps_with_fetch_records: latestStates.size,
+      apps: apps.map((app) => {
+        const latest = latestStates.get(app.appid);
+        return { ...summarizeApp(app), latest_fetch: latest ? summarizeFetch(latest) : null };
+      }),
+    }));
+  } else {
+    printOverview(apps, latestStates);
+  }
 }

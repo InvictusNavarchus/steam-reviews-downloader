@@ -34,6 +34,15 @@ bun run start stats --appid 3263320
 
 With `--appid`, stats shows the full app name, positive and negative review counts, review date range, language distribution, and all saved fetch queries. Each query shows its filters, status, update date, fetched pages, Steam's saved estimate, and the current stored review count matching its language, recommendation, and purchase filters.
 
+Use `--format json` for machine-readable statistics.
+
+```bash
+bun run start stats --format json
+bun run start stats --appid 3263320 --format json
+```
+
+The overview JSON contains total reviews, the number of apps with fetch records, and an `apps` array with a `latest_fetch` object (or `null`) for each app. With an App ID, the result contains an `app` object with language counts and all `fetch_queries`, including `stored_matching` for each query. A missing app returns `"app": null`. Counts are numbers, percentages range from 0 to 100 (or `null` for zero reviews), and timestamps are Unix seconds.
+
 `fetch` looks up and caches the Steam Store name when it saves reviews for an app without a name. Name lookups retry transient request failures up to twice, with a ten-second timeout per attempt and a thirty-second overall timeout. If a lookup fails, the command warns and apps with unavailable names are shown by App ID.
 
 Run this command to fill in names for reviews already in the database, including imports.

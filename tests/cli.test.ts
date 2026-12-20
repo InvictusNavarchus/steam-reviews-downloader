@@ -97,6 +97,7 @@ describe("SQLite CLI Pipeline", () => {
     [["export", "--overwrite", "--overwrite"], "Expected a single value for --overwrite"],
     [["export", "--overwrite.enabled"], "Expected a single value for --overwrite"],
     [["stats", "--output", "reviews.ndjson"], "Unknown option"],
+    [["stats", "--format", "ndjson"], "Invalid --format"],
     [["stats", "--", "101"], "Unexpected arguments after --"],
   ] as const)("rejects %j before creating files", (args, message) => {
     const dir = createTempDir();
@@ -122,6 +123,7 @@ describe("SQLite CLI Pipeline", () => {
     expect(exp.stdout.toString()).toContain("--format");
     expect(exp.stdout.toString()).not.toContain("--refresh");
     expect(stats.stdout.toString()).toContain("--backfill-app-names");
+    expect(stats.stdout.toString()).toContain("--format");
   });
 
   test("accepts positional and named fetch App IDs", () => {
@@ -510,6 +512,42 @@ describe("SQLite CLI Pipeline", () => {
     expect(runCli(dir, "stats", "--appid", "101").stdout.toString()).toContain("No fetch records for this app.");
     expect(runCli(dir, "stats", "--appid", "202").stdout.toString()).toMatch(/^Stored reviews +0$/m);
     expect(runCli(dir, "stats", "--appid", "303").stdout.toString()).toContain("No reviews or fetch records for App ID 303.");
+
+    const jsonOverview = runCli(dir, "stats", "--format", "json");
+    expect(jsonOverview.exitCode).toBe(0);
+    expect(JSON.parse(jsonOverview.stdout.toString())).toMatchObject({
+      database: dbPath,
+      total_reviews: 3,
+      apps_with_fetch_records: 2,
+      apps: [
+        { appid, total_reviews: 2, positive_percentage: 50, latest_fetch: { status: "completed", refresh_pending: true } },
+        { appid: 101, total_reviews: 1, positive_percentage: 100, latest_fetch: null },
+        { appid: 202, total_reviews: 0, positive_percentage: null, latest_fetch: { status: "completed" } },
+      ],
+    });
+
+    const jsonDetails = runCli(dir, "stats", "--appid", String(appid), "--format", "json");
+    expect(jsonDetails.exitCode).toBe(0);
+    expect(JSON.parse(jsonDetails.stdout.toString())).toMatchObject({
+      database: dbPath,
+      appid,
+      app: {
+        appid,
+        name: "図書館 Librarian: Tidy Up the Arcane Library!",
+        positive_reviews: 1,
+        negative_reviews: 1,
+        earliest_created: 1_777_507_200,
+        latest_created: 1_796_169_600,
+        languages: [{ language: "english", count: 1 }, { language: "spanish", count: 1 }],
+        fetch_queries: [
+          { languages: ["all"], status: "completed", refresh_pending: true, stored_matching: 2, total_matching: 32_681 },
+          { languages: ["english"], status: "in_progress", refresh_pending: false, stored_matching: 1, total_matching: 4 },
+        ],
+      },
+    });
+    const absent = runCli(dir, "stats", "--appid", "303", "--format", "json");
+    expect(absent.exitCode).toBe(0);
+    expect(JSON.parse(absent.stdout.toString())).toEqual({ database: dbPath, appid: 303, app: null });
   });
 
   test("resumes an interrupted fetch from saved cursor and skips when already completed", async () => {
