@@ -77,7 +77,7 @@ bun run start import custom-dump.json --appid 3263320
 - On import, rows without an App ID use `--appid` or a filename like `reviews-3263320.ndjson`. If you pass `--appid`, it must agree with any embedded IDs.
 - For a filename made entirely of digits or starting with a dash, include its directory, for example `./001` or `./-dump.ndjson`.
 
-For direct SQLite queries, use `apps` for cached app names, `reviews` for review fields and original JSON, `reviews_fts` for text search, and `scrape_state` for saved progress. Join `apps` to `reviews` on `appid`.
+For direct SQLite queries, use `apps` for cached app names, `reviews` for review fields and original JSON, `reviews_fts` for text search, and `scrape_state` for saved progress. Join `apps` to `reviews` on `appid`. See the [review field reference](docs/review-fields.md) for units, missing values, and collection metadata.
 
 ## Query stored reviews
 

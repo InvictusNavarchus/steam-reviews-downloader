@@ -30,3 +30,4 @@ SQL
 - Read the matched reviews in context before assigning themes. Describe how you sampled reviews and limit prevalence claims to the set you measured. Cite review IDs when quoting individual reviews.
 
 See [README.md](README.md) for fetch and export options and [src/db.ts](src/db.ts) for the database schema.
+Consult [docs/review-fields.md](docs/review-fields.md) for field meanings, units, missing values, and collection metadata.
