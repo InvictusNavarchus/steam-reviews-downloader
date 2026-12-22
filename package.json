@@ -14,7 +14,8 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
-    "@types/bun": "latest"
+    "@types/bun": "latest",
+    "lefthook": "2.3.3"
   },
   "dependencies": {
     "@visulima/tabular": "^4.1.0",
