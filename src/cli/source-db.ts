@@ -2,7 +2,10 @@ import { Database } from "bun:sqlite";
 import { statSync } from "node:fs";
 import { ReviewsDatabase, ReviewsReader } from "../db.ts";
 
-export function openSourceDatabase(dbPath: string, { writable = false } = {}): ReviewsReader {
+export function openSourceDatabase(
+  dbPath: string,
+  { writable = false } = {},
+): ReviewsReader {
   if (!statSync(dbPath, { throwIfNoEntry: false })?.isFile()) {
     throw new Error(`Source database file not found: ${dbPath}`);
   }

@@ -136,7 +136,7 @@ export function buildQuerySignature(key: ScrapeQueryKey): string {
 function extractColumns(
   appid: number,
   review: Review,
-  ingestedAt: number
+  ingestedAt: number,
 ): ExtractedReviewColumns {
   return {
     appid,
@@ -146,7 +146,8 @@ function extractColumns(
     author_playtime_forever: review.author.playtime_forever,
     author_playtime_last_two_weeks: review.author.playtime_last_two_weeks,
     author_playtime_at_review: review.author.playtime_at_review ?? null,
-    author_deck_playtime_at_review: review.author.deck_playtime_at_review ?? null,
+    author_deck_playtime_at_review:
+      review.author.deck_playtime_at_review ?? null,
     author_last_played: review.author.last_played,
     language: review.language,
     review: review.review,
@@ -443,15 +444,18 @@ export class ReviewsReader implements Disposable {
   constructor(readonly db: Database) {}
 
   private hasTable(name: string): boolean {
-    return this.db.query("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?")
-      .get(name) !== null;
+    return (
+      this.db
+        .query("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?")
+        .get(name) !== null
+    );
   }
 
   countReviews(appid?: number): number {
     if (appid !== undefined) {
       const row = this.db
         .query<{ count: number }, [number]>(
-          "SELECT COUNT(*) AS count FROM reviews WHERE appid = ?"
+          "SELECT COUNT(*) AS count FROM reviews WHERE appid = ?",
         )
         .get(appid);
       return row?.count ?? 0;
@@ -494,7 +498,7 @@ export class ReviewsReader implements Disposable {
 
     const row = this.db
       .query<{ count: number }, SQLQueryBindings[]>(
-        `SELECT COUNT(*) AS count FROM reviews WHERE ${clauses.join(" AND ")}`
+        `SELECT COUNT(*) AS count FROM reviews WHERE ${clauses.join(" AND ")}`,
       )
       .get(...params);
     return row?.count ?? 0;
@@ -504,7 +508,7 @@ export class ReviewsReader implements Disposable {
    * Streams { appid, rawJson } rows matching optional filters without loading all rows into memory.
    */
   *iterateExportRecords(
-    options: ExportFilterOptions = {}
+    options: ExportFilterOptions = {},
   ): Generator<ExportReviewRow, void, unknown> {
     const clauses: string[] = [];
     const params: SQLQueryBindings[] = [];
@@ -525,7 +529,8 @@ export class ReviewsReader implements Disposable {
       clauses.push("voted_up = 0");
     }
 
-    const whereClause = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const whereClause =
+      clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
     let limitClause = "";
     if (options.limit !== undefined && options.limit > 0) {
       limitClause = "LIMIT ?";
@@ -540,7 +545,10 @@ export class ReviewsReader implements Disposable {
       ${limitClause}
     `;
 
-    const stmt = this.db.prepare<{ appid: number; raw_json: string }, SQLQueryBindings[]>(sql);
+    const stmt = this.db.prepare<
+      { appid: number; raw_json: string },
+      SQLQueryBindings[]
+    >(sql);
     try {
       for (const row of stmt.iterate(...params)) {
         yield { appid: row.appid, rawJson: row.raw_json };
@@ -553,7 +561,9 @@ export class ReviewsReader implements Disposable {
   /**
    * Streams raw_json strings matching optional filters without loading all rows into memory.
    */
-  *iterateRawJson(options: ExportFilterOptions = {}): Generator<string, void, unknown> {
+  *iterateRawJson(
+    options: ExportFilterOptions = {},
+  ): Generator<string, void, unknown> {
     for (const row of this.iterateExportRecords(options)) {
       yield row.rawJson;
     }
@@ -564,7 +574,7 @@ export class ReviewsReader implements Disposable {
    */
   searchReviews(
     ftsQuery: string,
-    options: { appid?: number; limit?: number } = {}
+    options: { appid?: number; limit?: number } = {},
   ): SearchReviewResult[] {
     const params: SQLQueryBindings[] = [ftsQuery];
     let appFilter = "";
@@ -593,15 +603,20 @@ export class ReviewsReader implements Disposable {
          WHERE reviews_fts MATCH ?
          ${appFilter}
          ORDER BY rank
-         LIMIT ?`
+         LIMIT ?`,
       )
       .all(...params);
   }
 
   getAppName(appid: number): string | null {
     if (!this.hasTable("apps")) return null;
-    return this.db.query<{ name: string }, [number]>("SELECT name FROM apps WHERE appid = ?")
-      .get(appid)?.name ?? null;
+    return (
+      this.db
+        .query<{ name: string }, [number]>(
+          "SELECT name FROM apps WHERE appid = ?",
+        )
+        .get(appid)?.name ?? null
+    );
   }
 
   getAppStats(appid?: number): AppStats[] {
@@ -624,35 +639,45 @@ export class ReviewsReader implements Disposable {
            GROUP BY appid
          ) AS counts
          ${hasApps ? "LEFT JOIN apps ON apps.appid = counts.appid" : ""}
-         ORDER BY counts.appid ASC`
+         ORDER BY counts.appid ASC`,
       )
       .all(...params);
   }
 
-  getReviewLanguageCounts(appid: number): { language: string; count: number }[] {
+  getReviewLanguageCounts(
+    appid: number,
+  ): { language: string; count: number }[] {
     return this.db
       .query<{ language: string; count: number }, [number]>(
         `SELECT language, COUNT(*) AS count
          FROM reviews
          WHERE appid = ?
          GROUP BY language
-         ORDER BY count DESC, language ASC`
+         ORDER BY count DESC, language ASC`,
       )
       .all(appid);
   }
 
   listScrapeStates(appid?: number): ScrapeState[] {
     if (!this.hasTable("scrape_state")) return [];
-    const states = appid !== undefined
-      ? this.db.query<ScrapeState, [number]>(
-          "SELECT * FROM scrape_state WHERE appid = ? ORDER BY updated_at DESC"
-        ).all(appid)
-      : this.db.query<ScrapeState, []>(
-          "SELECT * FROM scrape_state ORDER BY appid ASC, updated_at DESC"
-        ).all();
+    const states =
+      appid !== undefined
+        ? this.db
+            .query<ScrapeState, [number]>(
+              "SELECT * FROM scrape_state WHERE appid = ? ORDER BY updated_at DESC",
+            )
+            .all(appid)
+        : this.db
+            .query<ScrapeState, []>(
+              "SELECT * FROM scrape_state ORDER BY appid ASC, updated_at DESC",
+            )
+            .all();
 
     // Older databases may predate the refresh cursor column.
-    return states.map((state) => ({ ...state, refresh_cursor: state.refresh_cursor ?? null }));
+    return states.map((state) => ({
+      ...state,
+      refresh_cursor: state.refresh_cursor ?? null,
+    }));
   }
 
   close(): void {
@@ -665,7 +690,6 @@ export class ReviewsReader implements Disposable {
 }
 
 export class ReviewsDatabase extends ReviewsReader {
-
   private readonly selectExistingStmt;
   private readonly upsertReviewStmt;
   private readonly upsertScrapeStateStmt;
@@ -694,7 +718,7 @@ export class ReviewsDatabase extends ReviewsReader {
       { timestamp_updated: number | null },
       [number, string]
     >(
-      "SELECT timestamp_updated FROM reviews WHERE appid = ? AND recommendationid = ?"
+      "SELECT timestamp_updated FROM reviews WHERE appid = ? AND recommendationid = ?",
     );
     this.upsertReviewStmt = this.db.prepare(UPSERT_REVIEW_SQL);
     this.upsertScrapeStateStmt = this.db.prepare(UPSERT_SCRAPE_STATE_SQL);
@@ -703,12 +727,15 @@ export class ReviewsDatabase extends ReviewsReader {
     this.upsertBatchTx = this.db.transaction(
       (appid: number, records: Review[]): UpsertBatchResult => {
         return this.upsertRecordsInternal(appid, records);
-      }
+      },
     );
 
     this.savePageTx = this.db.transaction(
       (options: SavePageOptions): UpsertBatchResult => {
-        const result = this.upsertRecordsInternal(options.appid, options.records);
+        const result = this.upsertRecordsInternal(
+          options.appid,
+          options.records,
+        );
         const now = Math.floor(Date.now() / 1000);
         const querySignature = buildQuerySignature(options.queryKey);
 
@@ -729,12 +756,15 @@ export class ReviewsDatabase extends ReviewsReader {
         });
 
         return result;
-      }
+      },
     );
 
     this.saveRefreshPageTx = this.db.transaction(
       (options: SaveRefreshPageOptions): UpsertBatchResult => {
-        const result = this.upsertRecordsInternal(options.appid, options.records);
+        const result = this.upsertRecordsInternal(
+          options.appid,
+          options.records,
+        );
         const now = Math.floor(Date.now() / 1000);
         const querySignature = buildQuerySignature(options.queryKey);
 
@@ -754,13 +784,13 @@ export class ReviewsDatabase extends ReviewsReader {
         });
 
         return result;
-      }
+      },
     );
   }
 
   private upsertRecordsInternal(
     appid: number,
-    records: Review[]
+    records: Review[],
   ): UpsertBatchResult {
     const now = Math.floor(Date.now() / 1000);
     let inserted = 0;
@@ -770,7 +800,10 @@ export class ReviewsDatabase extends ReviewsReader {
 
     for (const record of records) {
       const cols = extractColumns(appid, record, now);
-      const existing = this.selectExistingStmt.get(appid, cols.recommendationid);
+      const existing = this.selectExistingStmt.get(
+        appid,
+        cols.recommendationid,
+      );
 
       if (!existing) {
         inserted++;
@@ -784,7 +817,8 @@ export class ReviewsDatabase extends ReviewsReader {
           continue;
         }
 
-        const hasNewerTimestamp = existingTs === null || incomingTs > existingTs;
+        const hasNewerTimestamp =
+          existingTs === null || incomingTs > existingTs;
 
         if (hasNewerTimestamp) {
           updatedTimestampCount++;
@@ -823,7 +857,7 @@ export class ReviewsDatabase extends ReviewsReader {
         `UPDATE scrape_state
          SET refresh_cursor = NULL,
              updated_at = $now
-         WHERE appid = $appid AND query_signature = $query_signature`
+         WHERE appid = $appid AND query_signature = $query_signature`,
       )
       .run({ appid, query_signature: querySignature, now });
   }
@@ -841,7 +875,7 @@ export class ReviewsDatabase extends ReviewsReader {
     return (
       this.db
         .query<ScrapeState, [number, string]>(
-          "SELECT * FROM scrape_state WHERE appid = ? AND query_signature = ?"
+          "SELECT * FROM scrape_state WHERE appid = ? AND query_signature = ?",
         )
         .get(appid, querySignature) ?? null
     );
@@ -851,7 +885,7 @@ export class ReviewsDatabase extends ReviewsReader {
     appid: number,
     queryKey: ScrapeQueryKey,
     totalMatching?: number,
-    querySummary?: QuerySummary
+    querySummary?: QuerySummary,
   ): void {
     const now = Math.floor(Date.now() / 1000);
     const querySignature = buildQuerySignature(queryKey);
@@ -866,13 +900,15 @@ export class ReviewsDatabase extends ReviewsReader {
                total_matching = COALESCE($total_matching, total_matching),
                query_summary_json = COALESCE($query_summary_json, query_summary_json),
                updated_at = $now
-           WHERE appid = $appid AND query_signature = $query_signature`
+           WHERE appid = $appid AND query_signature = $query_signature`,
         )
         .run({
           appid,
           query_signature: querySignature,
           total_matching: totalMatching ?? null,
-          query_summary_json: querySummary ? JSON.stringify(querySummary) : null,
+          query_summary_json: querySummary
+            ? JSON.stringify(querySummary)
+            : null,
           now,
         });
       return;
@@ -887,7 +923,7 @@ export class ReviewsDatabase extends ReviewsReader {
          ) VALUES (
            $appid, $query_signature, $filter, $languages, $review_type, $purchase_type,
            NULL, 'completed', 0, $total_matching, $query_summary_json, $now, $now
-         )`
+         )`,
       )
       .run({
         appid,
@@ -909,7 +945,7 @@ export class ReviewsDatabase extends ReviewsReader {
     appid: number,
     queryKey: ScrapeQueryKey,
     totalMatching?: number,
-    querySummary?: QuerySummary
+    querySummary?: QuerySummary,
   ): void {
     const querySignature = buildQuerySignature(queryKey);
     const now = Math.floor(Date.now() / 1000);
@@ -919,7 +955,7 @@ export class ReviewsDatabase extends ReviewsReader {
          SET total_matching = COALESCE($total_matching, total_matching),
              query_summary_json = COALESCE($query_summary_json, query_summary_json),
              updated_at = $now
-         WHERE appid = $appid AND query_signature = $query_signature`
+         WHERE appid = $appid AND query_signature = $query_signature`,
       )
       .run({
         appid,
@@ -941,7 +977,7 @@ export class ReviewsDatabase extends ReviewsReader {
     this.db.run(
       `INSERT INTO apps (appid, name) VALUES (?, ?)
        ON CONFLICT(appid) DO UPDATE SET name = excluded.name`,
-      [appid, name]
+      [appid, name],
     );
   }
 }

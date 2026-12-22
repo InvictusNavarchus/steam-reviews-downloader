@@ -51,7 +51,8 @@ export interface GetAppReviewsParams {
 /**
  * Options for paginated review scraping.
  */
-export interface ScrapeReviewsOptions extends Omit<GetAppReviewsParams, "cursor"> {
+export interface ScrapeReviewsOptions
+  extends Omit<GetAppReviewsParams, "cursor"> {
   /**
    * Maximum number of reviews to download.
    * If omitted or set to 0, downloads all matching reviews.
@@ -106,15 +107,19 @@ function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-function buildRequestPayload(params: GetAppReviewsParams): Record<string, unknown> {
+function buildRequestPayload(
+  params: GetAppReviewsParams,
+): Record<string, unknown> {
   const payload: Record<string, unknown> = {
     appid: params.appid,
     cursor: params.cursor ?? "*",
     num_per_page: Math.min(params.num_per_page ?? 100, 100),
   };
 
-  if (params.filter !== undefined) payload.filter = REVIEW_FILTER_API_VALUES[params.filter];
-  if (params.languages && params.languages.length > 0) payload.languages = params.languages;
+  if (params.filter !== undefined)
+    payload.filter = REVIEW_FILTER_API_VALUES[params.filter];
+  if (params.languages && params.languages.length > 0)
+    payload.languages = params.languages;
   if (params.day_range !== undefined) payload.day_range = params.day_range;
   if (params.review_type !== undefined) {
     payload.review_type = REVIEW_TYPE_API_VALUES[params.review_type];
@@ -125,12 +130,15 @@ function buildRequestPayload(params: GetAppReviewsParams): Record<string, unknow
   if (params.filter_offtopic_activity !== undefined) {
     payload.filter_offtopic_activity = params.filter_offtopic_activity;
   }
-  if (params.display_language) payload.display_language = params.display_language;
+  if (params.display_language)
+    payload.display_language = params.display_language;
   if (params.use_review_quality !== undefined) {
     payload.use_review_quality = params.use_review_quality;
   }
-  if (params.date_range_start !== undefined) payload.date_range_start = params.date_range_start;
-  if (params.date_range_end !== undefined) payload.date_range_end = params.date_range_end;
+  if (params.date_range_start !== undefined)
+    payload.date_range_start = params.date_range_start;
+  if (params.date_range_end !== undefined)
+    payload.date_range_end = params.date_range_end;
   if (params.date_range_exclude !== undefined) {
     payload.date_range_exclude = params.date_range_exclude;
   }
@@ -180,7 +188,7 @@ export class SteamReviewsClient {
         beforeRetry: [
           ({ error, retryCount }) => {
             console.warn(
-              `[SteamReviewsClient] Retrying request (attempt ${retryCount}) due to: ${error.message}`
+              `[SteamReviewsClient] Retrying request (attempt ${retryCount}) due to: ${error.message}`,
             );
           },
         ],
@@ -206,7 +214,7 @@ export class SteamReviewsClient {
       if (error instanceof SchemaValidationError) {
         console.error(
           "[SteamReviewsClient] Schema validation error on response:",
-          error.issues
+          error.issues,
         );
       }
       throw error;
@@ -218,7 +226,7 @@ export class SteamReviewsClient {
    * Ideal for transactional storage sinks that commit per page.
    */
   async *iteratePages(
-    options: ScrapeReviewsOptions
+    options: ScrapeReviewsOptions,
   ): AsyncGenerator<ReviewPage, void, unknown> {
     const limit = options.limit && options.limit > 0 ? options.limit : Infinity;
     const delayMs = options.delayMs ?? DEFAULT_DELAY_MS;
@@ -304,7 +312,7 @@ export class SteamReviewsClient {
    * Handles cursor pagination, rate limits, and duplicate loop protection.
    */
   async *iterateReviews(
-    options: ScrapeReviewsOptions
+    options: ScrapeReviewsOptions,
   ): AsyncGenerator<Review, void, unknown> {
     for await (const page of this.iteratePages(options)) {
       for (const review of page.reviews) {

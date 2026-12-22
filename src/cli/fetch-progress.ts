@@ -1,7 +1,13 @@
 import { formatAppName } from "../app-metadata.ts";
 import type { ReviewPage } from "../client.ts";
 import type { UpsertBatchResult } from "../db.ts";
-import type { FetchCommandOptions, FetchCommandSummary, FetchMode, FetchPlan, FetchRun } from "./fetch-state.ts";
+import type {
+  FetchCommandOptions,
+  FetchCommandSummary,
+  FetchMode,
+  FetchPlan,
+  FetchRun,
+} from "./fetch-state.ts";
 
 const formatCount = new Intl.NumberFormat("en-US").format;
 const ETA_WINDOW_PAGES = 5;
@@ -42,11 +48,16 @@ function formatEta(seconds: number): string {
 
 function formatMode(mode: FetchMode): string {
   switch (mode.kind) {
-    case "full": return "Full ingest";
-    case "fresh": return "Fresh restart";
-    case "refresh": return "Refresh (newest first)";
-    case "resume-refresh": return "Refresh (resuming interrupted refresh)";
-    case "completed": return "Already complete";
+    case "full":
+      return "Full ingest";
+    case "fresh":
+      return "Fresh restart";
+    case "refresh":
+      return "Refresh (newest first)";
+    case "resume-refresh":
+      return "Refresh (resuming interrupted refresh)";
+    case "completed":
+      return "Already complete";
     case "resume":
       return `Resume (after ${formatCount(mode.savedPages)} saved ${mode.savedPages === 1 ? "page" : "pages"})`;
   }
@@ -56,10 +67,13 @@ export function formatFetchHeader(
   options: FetchCommandOptions,
   plan: FetchPlan,
   cachedName: string | null,
-  storedAtStart: number
+  storedAtStart: number,
 ): string[] {
   const appName = formatAppName(cachedName);
-  const appLabel = appName === null ? `App ID ${options.appid}` : `${appName} (App ID ${options.appid})`;
+  const appLabel =
+    appName === null
+      ? `App ID ${options.appid}`
+      : `${appName} (App ID ${options.appid})`;
   const lines = [
     `Steam reviews for ${appLabel}`,
     `  Mode:           ${formatMode(plan.mode)}`,
@@ -67,7 +81,9 @@ export function formatFetchHeader(
     `  Stored locally: ${formatCount(storedAtStart)} reviews for this app`,
   ];
   if (plan.savedEstimate !== undefined && plan.savedEstimate >= 0) {
-    lines.push(`  Steam estimate: ~${formatCount(plan.savedEstimate)} matching reviews (last fetch)`);
+    lines.push(
+      `  Steam estimate: ~${formatCount(plan.savedEstimate)} matching reviews (last fetch)`,
+    );
   }
   lines.push(
     `  Run limit:      ${options.limit === 0 ? "Unlimited" : formatCount(options.limit)}`,
@@ -75,31 +91,54 @@ export function formatFetchHeader(
     `  Database:       ${options.dbPath}`,
   );
   if (options.exportPath !== undefined) {
-    lines.push(`  Export:         ${options.exportPath} (all stored reviews for this app, after successful fetch)`);
+    lines.push(
+      `  Export:         ${options.exportPath} (all stored reviews for this app, after successful fetch)`,
+    );
   }
   lines.push("--------------------------------------------------");
   return lines;
 }
 
-export function createProgressState(startTime: number, storedMatchingAtStart: number): ProgressState {
+export function createProgressState(
+  startTime: number,
+  storedMatchingAtStart: number,
+): ProgressState {
   return {
     startTime,
-    samples: [{ time: startTime, completed: storedMatchingAtStart, fetched: 0 }],
+    samples: [
+      { time: startTime, completed: storedMatchingAtStart, fetched: 0 },
+    ],
     sawLiveEstimate: false,
   };
 }
 
 export function calculateProgress(
   previous: ProgressState,
-  input: PageProgressInput
+  input: PageProgressInput,
 ): { state: ProgressState; messages: string[] } {
-  const { options, plan, page, batch, run, completed, now, isLastPageFromApi, interrupted } = input;
+  const {
+    options,
+    plan,
+    page,
+    batch,
+    run,
+    completed,
+    now,
+    isLastPageFromApi,
+    interrupted,
+  } = input;
   const messages: string[] = [];
   let sawLiveEstimate = previous.sawLiveEstimate;
-  if (!sawLiveEstimate && page.totalMatching !== undefined && page.totalMatching >= 0) {
+  if (
+    !sawLiveEstimate &&
+    page.totalMatching !== undefined &&
+    page.totalMatching >= 0
+  ) {
     sawLiveEstimate = true;
     if (page.totalMatching !== plan.savedEstimate) {
-      messages.push(`Steam estimate: ~${formatCount(page.totalMatching)} matching reviews`);
+      messages.push(
+        `Steam estimate: ~${formatCount(page.totalMatching)} matching reviews`,
+      );
     }
   }
 
@@ -112,10 +151,16 @@ export function calculateProgress(
     return { state: { ...previous, sawLiveEstimate }, messages };
   }
 
-  const samples = [...previous.samples, { time: now, completed, fetched: run.totalYielded }]
-    .slice(-(ETA_WINDOW_PAGES + 1));
+  const samples = [
+    ...previous.samples,
+    { time: now, completed, fetched: run.totalYielded },
+  ].slice(-(ETA_WINDOW_PAGES + 1));
   const target = options.limit || (run.lastTotalMatching ?? plan.savedEstimate);
-  const label = plan.trackStored ? "stored" : options.limit > 0 ? "fetched this run" : "scanned this run";
+  const label = plan.trackStored
+    ? "stored"
+    : options.limit > 0
+      ? "fetched this run"
+      : "scanned this run";
   let progress = `${formatCount(completed)} ${label}`;
   if (target !== undefined && target > 0) {
     const percent = ((completed / target) * 100).toFixed(1);
@@ -128,11 +173,17 @@ export function calculateProgress(
   const elapsedSeconds = (now - oldestSample.time) / 1000;
   // Coverage advances slowly when a resumed run mostly encounters reviews already in SQLite.
   if (
-    target !== undefined && target > completed &&
-    run.pagesFetched >= ETA_WINDOW_PAGES && gained > 0 && gained * 2 >= fetched &&
-    elapsedSeconds > 0 && page.reviews.length > 0 && !isLastPageFromApi && !interrupted
+    target !== undefined &&
+    target > completed &&
+    run.pagesFetched >= ETA_WINDOW_PAGES &&
+    gained > 0 &&
+    gained * 2 >= fetched &&
+    elapsedSeconds > 0 &&
+    page.reviews.length > 0 &&
+    !isLastPageFromApi &&
+    !interrupted
   ) {
-    const secondsRemaining = (target - completed) * elapsedSeconds / gained;
+    const secondsRemaining = ((target - completed) * elapsedSeconds) / gained;
     progress += ` | ETA ~${formatEta(secondsRemaining)}`;
   }
   messages.push(`${pageLog} | ${progress}`);
@@ -143,13 +194,17 @@ export function calculateProgress(
 export function formatFetchSummary(
   options: FetchCommandOptions,
   summary: FetchCommandSummary,
-  elapsedMs: number
+  elapsedMs: number,
 ): string[] {
   const elapsedSeconds = (elapsedMs / 1000).toFixed(2);
   const lines = ["--------------------------------------------------"];
   if (summary.interrupted) {
-    lines.push(`Paused cleanly after ${elapsedSeconds}s (progress saved in SQLite).`);
-    lines.push("Re-run the same command to resume from the last committed page.");
+    lines.push(
+      `Paused cleanly after ${elapsedSeconds}s (progress saved in SQLite).`,
+    );
+    lines.push(
+      "Re-run the same command to resume from the last committed page.",
+    );
   } else {
     lines.push(`Completed in ${elapsedSeconds}s.`);
   }

@@ -2,20 +2,30 @@ import { resolve } from "node:path";
 import type { CAC } from "cac";
 import { ReviewsDatabase } from "../db.ts";
 import { type Review, reviewSchema } from "../review-schema.ts";
-import { type DatabaseOptions, parseAppId, readTextOption, tryParseAppId } from "./args.ts";
+import {
+  type DatabaseOptions,
+  parseAppId,
+  readTextOption,
+  tryParseAppId,
+} from "./args.ts";
 
 const IMPORT_BATCH_SIZE = 1000;
 
 export function registerImportCommand(cli: CAC): void {
-  cli.command("import <file>", "Import a JSON or NDJSON review dump")
+  cli
+    .command("import <file>", "Import a JSON or NDJSON review dump")
     .usage("import <file> [options]")
     .action(handleImportCli);
 }
 
-async function handleImportCli(rawFile: unknown, values: DatabaseOptions): Promise<void> {
+async function handleImportCli(
+  rawFile: unknown,
+  values: DatabaseOptions,
+): Promise<void> {
   const filePath = readTextOption(rawFile, "Input file path");
   const inputPath = resolve(process.cwd(), filePath);
-  const appid = values.appid === undefined ? undefined : parseAppId(values.appid);
+  const appid =
+    values.appid === undefined ? undefined : parseAppId(values.appid);
 
   const dbPath = resolve(readTextOption(values.db, "--db"));
   await runImport({ dbPath, inputPath, appid });
@@ -39,7 +49,9 @@ export interface ImportCommandSummary {
  * Infers a Steam App ID from common filenames like `reviews-751780.ndjson` or `reviews-751780.json`.
  */
 export function inferAppIdFromPath(filePath: string): number | undefined {
-  const match = /(?:^|[/\\])reviews-(\d+)\.(?:ndjson|json|txt)$/i.exec(filePath);
+  const match = /(?:^|[/\\])reviews-(\d+)\.(?:ndjson|json|txt)$/i.exec(
+    filePath,
+  );
   if (!match?.[1]) {
     return undefined;
   }
@@ -47,7 +59,7 @@ export function inferAppIdFromPath(filePath: string): number | undefined {
 }
 
 export async function runImport(
-  options: ImportCommandOptions
+  options: ImportCommandOptions,
 ): Promise<ImportCommandSummary> {
   const file = Bun.file(options.inputPath);
   if (!(await file.exists())) {
@@ -97,17 +109,23 @@ export async function runImport(
     const review = parsed.data;
     const embeddedAppId = tryParseAppId(review.appid);
     if (Object.hasOwn(review, "appid") && embeddedAppId === undefined) {
-      throw new Error(`Invalid embedded App ID for review ${review.recommendationid}.`);
-    }
-    if (options.appid !== undefined && embeddedAppId !== undefined && options.appid !== embeddedAppId) {
       throw new Error(
-        `--appid ${options.appid} conflicts with embedded App ID ${embeddedAppId} for review ${review.recommendationid}.`
+        `Invalid embedded App ID for review ${review.recommendationid}.`,
+      );
+    }
+    if (
+      options.appid !== undefined &&
+      embeddedAppId !== undefined &&
+      options.appid !== embeddedAppId
+    ) {
+      throw new Error(
+        `--appid ${options.appid} conflicts with embedded App ID ${embeddedAppId} for review ${review.recommendationid}.`,
       );
     }
     const rowAppId = embeddedAppId ?? options.appid ?? inferredAppId;
     if (rowAppId === undefined) {
       throw new Error(
-        `Missing appid for review ${review.recommendationid}. Pass --appid <number> or use a reviews-<appid>.<ext> filename.`
+        `Missing appid for review ${review.recommendationid}. Pass --appid <number> or use a reviews-<appid>.<ext> filename.`,
       );
     }
 
@@ -180,13 +198,15 @@ export async function runImport(
 
   const elapsedSeconds = ((performance.now() - startTime) / 1000).toFixed(2);
   const targetLabel =
-    options.appid !== undefined ? `App ID ${options.appid}` : "embedded or filename App IDs";
+    options.appid !== undefined
+      ? `App ID ${options.appid}`
+      : "embedded or filename App IDs";
   console.log(
-    `Imported ${totalParsed} reviews (${targetLabel}) into ${options.dbPath} in ${elapsedSeconds}s (+${inserted} new, ~${updated} updated, =${unchanged} existing, ${skipped} skipped)`
+    `Imported ${totalParsed} reviews (${targetLabel}) into ${options.dbPath} in ${elapsedSeconds}s (+${inserted} new, ~${updated} updated, =${unchanged} existing, ${skipped} skipped)`,
   );
   if (firstSchemaError !== undefined) {
     console.warn(
-      `Warning: skipped ${schemaSkipped} schema-invalid review${schemaSkipped === 1 ? "" : "s"} (first error: ${firstSchemaError}).`
+      `Warning: skipped ${schemaSkipped} schema-invalid review${schemaSkipped === 1 ? "" : "s"} (first error: ${firstSchemaError}).`,
     );
   }
 

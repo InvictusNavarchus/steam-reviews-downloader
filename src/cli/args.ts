@@ -48,7 +48,9 @@ export function parseAppId(raw: unknown): number {
 export function parseNonNegativeInt(raw: unknown, label: string): number {
   const value = integerValue(raw);
   if (!Number.isSafeInteger(value) || value < 0) {
-    throw new Error(`A valid non-negative integer ${label} is required (got '${raw}').`);
+    throw new Error(
+      `A valid non-negative integer ${label} is required (got '${raw}').`,
+    );
   }
   return value;
 }
@@ -56,7 +58,7 @@ export function parseNonNegativeInt(raw: unknown, label: string): number {
 function parseChoice<T extends string>(
   raw: string,
   flag: string,
-  allowed: Readonly<Record<T, unknown>>
+  allowed: Readonly<Record<T, unknown>>,
 ): T {
   const normalized = raw.toLowerCase();
   if (Object.hasOwn(allowed, normalized)) {

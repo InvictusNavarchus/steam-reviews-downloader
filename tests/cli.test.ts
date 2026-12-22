@@ -12,7 +12,10 @@ import {
 } from "../src/cli/args.ts";
 import { runExport } from "../src/cli/export.ts";
 import { runFetch } from "../src/cli/fetch.ts";
-import { calculateProgress, createProgressState } from "../src/cli/fetch-progress.ts";
+import {
+  calculateProgress,
+  createProgressState,
+} from "../src/cli/fetch-progress.ts";
 import { createFetchRun, recordPage } from "../src/cli/fetch-state.ts";
 import { inferAppIdFromPath, runImport } from "../src/cli/import.ts";
 import { formatEpochDate, runStats } from "../src/cli/stats.ts";
@@ -44,7 +47,7 @@ afterEach(() => {
 function reviewFixture(
   id: string,
   timestampCreated: number,
-  overrides: Record<string, unknown> = {}
+  overrides: Record<string, unknown> = {},
 ): Review {
   return {
     recommendationid: id,
@@ -82,20 +85,35 @@ describe("SQLite CLI Pipeline", () => {
     [["export", "101", "202"], "Unused args"],
     [["stats", "101"], "Unused args"],
     [["import", "first.json", "second.json"], "Unused args"],
-    [["fetch", "101", "--appid=202"], "either as a positional argument or with --appid"],
+    [
+      ["fetch", "101", "--appid=202"],
+      "either as a positional argument or with --appid",
+    ],
     [["fetch", "101", "--filter", "udpated"], "Invalid --filter"],
     [["fetch", "101", "--purchase-type", "steem"], "Invalid --purchase-type"],
     [["fetch", "101", "--limit=-1"], "non-negative integer"],
-    [["fetch", "101", "--export", "--refresh", "--fresh"], "Cannot combine --refresh and --fresh"],
-    [["export", "101", "--appid=202"], "either as a positional argument or with --appid"],
+    [
+      ["fetch", "101", "--export", "--refresh", "--fresh"],
+      "Cannot combine --refresh and --fresh",
+    ],
+    [
+      ["export", "101", "--appid=202"],
+      "either as a positional argument or with --appid",
+    ],
     [["export", "0"], "positive integer"],
     [["export", "--appid="], "value is missing"],
     [["export", "--appid=0"], "positive integer"],
     [["export", "--db=001"], "--db requires a non-empty text value"],
     [["export", "--review-type", "negatve"], "Invalid --review-type"],
     [["export", "--format", "jsno"], "Invalid --format"],
-    [["export", "--overwrite", "--overwrite"], "Expected a single value for --overwrite"],
-    [["export", "--overwrite.enabled"], "Expected a single value for --overwrite"],
+    [
+      ["export", "--overwrite", "--overwrite"],
+      "Expected a single value for --overwrite",
+    ],
+    [
+      ["export", "--overwrite.enabled"],
+      "Expected a single value for --overwrite",
+    ],
     [["stats", "--output", "reviews.ndjson"], "Unknown option"],
     [["stats", "--format", "ndjson"], "Invalid --format"],
     [["stats", "--", "101"], "Unexpected arguments after --"],
@@ -138,10 +156,16 @@ describe("SQLite CLI Pipeline", () => {
       });
     }
 
-    for (const args of [["fetch", "101"], ["fetch", "--appid", "101"], ["fetch", "-a", "101"]]) {
+    for (const args of [
+      ["fetch", "101"],
+      ["fetch", "--appid", "101"],
+      ["fetch", "-a", "101"],
+    ]) {
       const result = runCli(dir, ...args);
       expect(result.exitCode).toBe(0);
-      expect(result.stdout.toString()).toContain("Steam reviews for App ID 101");
+      expect(result.stdout.toString()).toContain(
+        "Steam reviews for App ID 101",
+      );
       expect(result.stdout.toString()).toContain("Already complete");
     }
     expect(readdirSync(dir)).not.toContain("reviews-101.ndjson");
@@ -167,25 +191,42 @@ describe("SQLite CLI Pipeline", () => {
     }
 
     const args = [
-      "fetch", "--appid", "101", "--db", dbPath, "--language", "english", "--limit", "1", "--export",
+      "fetch",
+      "--appid",
+      "101",
+      "--db",
+      dbPath,
+      "--language",
+      "english",
+      "--limit",
+      "1",
+      "--export",
     ];
     const result = runCli(dir, ...args);
     expect(result.exitCode).toBe(0);
     const log = result.stdout.toString();
     expect(log).toContain("Steam reviews for Test Game (App ID 101)");
-    expect(log).toContain("recent · language english · recommendation all · purchase all");
+    expect(log).toContain(
+      "recent · language english · recommendation all · purchase all",
+    );
     expect(log).toContain("2 reviews for this app");
-    expect(log).toContain(`${join(dir, "reviews-101.ndjson")} (all stored reviews for this app, after successful fetch)`);
+    expect(log).toContain(
+      `${join(dir, "reviews-101.ndjson")} (all stored reviews for this app, after successful fetch)`,
+    );
     expect(log).toContain("Exported 2 reviews");
-    expect((await output.text()).trim().split("\n").map((line) => JSON.parse(line))).toEqual([
-      firstReview,
-      secondReview,
-    ]);
+    expect(
+      (await output.text())
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line)),
+    ).toEqual([firstReview, secondReview]);
 
     await Bun.write(output, "existing output");
     const refused = runCli(dir, ...args);
     expect(refused.exitCode).toBe(1);
-    expect(refused.stderr.toString()).toContain("Pass --overwrite to the export command");
+    expect(refused.stderr.toString()).toContain(
+      "Pass --overwrite to the export command",
+    );
     expect(await output.text()).toBe("existing output");
   });
 
@@ -194,8 +235,21 @@ describe("SQLite CLI Pipeline", () => {
     const raw = reviewFixture("1", 1000);
     await Bun.write(join(dir, "-dump.ndjson"), `${JSON.stringify(raw)}\n`);
 
-    expect(runCli(dir, "import", "-a", "101", "--db", "./001", "./-dump.ndjson").exitCode).toBe(0);
-    expect(runCli(dir, "export", "-a", "101", "--db=./001", "--output=./002", "--format=json").exitCode).toBe(0);
+    expect(
+      runCli(dir, "import", "-a", "101", "--db", "./001", "./-dump.ndjson")
+        .exitCode,
+    ).toBe(0);
+    expect(
+      runCli(
+        dir,
+        "export",
+        "-a",
+        "101",
+        "--db=./001",
+        "--output=./002",
+        "--format=json",
+      ).exitCode,
+    ).toBe(0);
     expect(await Bun.file(join(dir, "002")).json()).toEqual([raw]);
   });
 
@@ -210,7 +264,9 @@ describe("SQLite CLI Pipeline", () => {
     }
 
     expect(runCli(dir, "export", "101", "--format=json").exitCode).toBe(0);
-    expect(await Bun.file(join(dir, "reviews-101.json")).json()).toEqual([firstReview]);
+    expect(await Bun.file(join(dir, "reviews-101.json")).json()).toEqual([
+      firstReview,
+    ]);
 
     expect(runCli(dir, "export", "--format=json").exitCode).toBe(0);
     expect(await Bun.file(join(dir, "reviews.json")).json()).toEqual([
@@ -222,12 +278,20 @@ describe("SQLite CLI Pipeline", () => {
   test("uses embedded App IDs before the filename and rejects conflicting explicit IDs", async () => {
     const dir = createTempDir();
     const input = "reviews-101.ndjson";
-    const reviews = [reviewFixture("1", 1000), reviewFixture("2", 2000, { appid: "202" })];
-    await Bun.write(join(dir, input), reviews.map((review) => JSON.stringify(review)).join("\n"));
+    const reviews = [
+      reviewFixture("1", 1000),
+      reviewFixture("2", 2000, { appid: "202" }),
+    ];
+    await Bun.write(
+      join(dir, input),
+      reviews.map((review) => JSON.stringify(review)).join("\n"),
+    );
 
     const conflict = runCli(dir, "import", input, "--appid", "101");
     expect(conflict.exitCode).toBe(1);
-    expect(conflict.stderr.toString()).toContain("--appid 101 conflicts with embedded App ID 202");
+    expect(conflict.stderr.toString()).toContain(
+      "--appid 101 conflicts with embedded App ID 202",
+    );
 
     const imported = runCli(dir, "import", input);
     expect(imported.exitCode).toBe(0);
@@ -241,7 +305,10 @@ describe("SQLite CLI Pipeline", () => {
     const input = "reviews-101.ndjson";
     const lines = [
       JSON.stringify(reviewFixture("1", 1000)),
-      JSON.stringify({ ...reviewFixture("2", 2000), weighted_vote_score: "0.5" }),
+      JSON.stringify({
+        ...reviewFixture("2", 2000),
+        weighted_vote_score: "0.5",
+      }),
       JSON.stringify({ ...reviewFixture("3", 3000), author: null }),
     ];
     await Bun.write(join(dir, input), lines.join("\n"));
@@ -269,7 +336,13 @@ describe("SQLite CLI Pipeline", () => {
 
     await runExport({ dbPath, outputPath, format: "json" });
     expect(await Bun.file(outputPath).json()).toEqual([{ ...raw, appid: 202 }]);
-    const imported = runCli(dir, "import", outputPath, "--db", "roundtrip.sqlite");
+    const imported = runCli(
+      dir,
+      "import",
+      outputPath,
+      "--db",
+      "roundtrip.sqlite",
+    );
     expect(imported.exitCode).toBe(0);
     using db = new ReviewsDatabase(join(dir, "roundtrip.sqlite"));
     expect(db.countReviews(101)).toBe(0);
@@ -286,7 +359,9 @@ describe("SQLite CLI Pipeline", () => {
 
     const conflict = runCli(dir, "export", "--format", "ndjson", "-o", output);
     expect(conflict.exitCode).toBe(1);
-    expect(conflict.stderr.toString()).toContain("conflicts with the .json output extension");
+    expect(conflict.stderr.toString()).toContain(
+      "conflicts with the .json output extension",
+    );
     await Bun.write(join(dir, output), "existing output");
 
     const refused = runCli(dir, "export", "--appid=101", "-o", output);
@@ -294,18 +369,30 @@ describe("SQLite CLI Pipeline", () => {
     expect(refused.stderr.toString()).toContain("Pass --overwrite");
     expect(await Bun.file(join(dir, output)).text()).toBe("existing output");
 
-    const replaced = runCli(dir, "export", "--appid=101", "-o", output, "--overwrite");
+    const replaced = runCli(
+      dir,
+      "export",
+      "--appid=101",
+      "-o",
+      output,
+      "--overwrite",
+    );
     expect(replaced.exitCode).toBe(0);
     expect(await Bun.file(join(dir, output)).json()).toEqual([raw]);
   });
 
-  test.each(["stats", "export"])("%s requires an existing database", (command) => {
-    const dir = createTempDir();
-    const result = runCli(dir, command, "--db", "missing.sqlite");
-    expect(result.exitCode).toBe(1);
-    expect(result.stderr.toString()).toContain("Source database file not found");
-    expect(readdirSync(dir)).toEqual([]);
-  });
+  test.each(["stats", "export"])(
+    "%s requires an existing database",
+    (command) => {
+      const dir = createTempDir();
+      const result = runCli(dir, command, "--db", "missing.sqlite");
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr.toString()).toContain(
+        "Source database file not found",
+      );
+      expect(readdirSync(dir)).toEqual([]);
+    },
+  );
 
   test("stats and export read legacy databases without running schema migrations", () => {
     const dir = createTempDir();
@@ -314,7 +401,12 @@ describe("SQLite CLI Pipeline", () => {
       using db = new ReviewsDatabase(dbPath);
       db.savePage({
         appid: 101,
-        queryKey: { filter: "recent", languages: ["all"], reviewType: "all", purchaseType: "all" },
+        queryKey: {
+          filter: "recent",
+          languages: ["all"],
+          reviewType: "all",
+          purchaseType: "all",
+        },
         records: [reviewFixture("1", 1000)],
         status: "completed",
       });
@@ -323,7 +415,9 @@ describe("SQLite CLI Pipeline", () => {
       db.db.run("DROP INDEX idx_reviews_app_stats");
     }
     using db = new Database(dbPath, { readonly: true });
-    const schema = db.query("SELECT name, sql FROM sqlite_schema ORDER BY name").all();
+    const schema = db
+      .query("SELECT name, sql FROM sqlite_schema ORDER BY name")
+      .all();
     const schemaVersion = db.query("PRAGMA schema_version").get();
 
     const stats = runCli(dir, "stats", "--appid", "101");
@@ -332,7 +426,9 @@ describe("SQLite CLI Pipeline", () => {
     expect(stats.stdout.toString()).toContain("Completed");
     const exported = runCli(dir, "export", "101");
     expect(exported.exitCode).toBe(0);
-    expect(db.query("SELECT name, sql FROM sqlite_schema ORDER BY name").all()).toEqual(schema);
+    expect(
+      db.query("SELECT name, sql FROM sqlite_schema ORDER BY name").all(),
+    ).toEqual(schema);
     expect(db.query("PRAGMA schema_version").get()).toEqual(schemaVersion);
   });
 
@@ -342,14 +438,24 @@ describe("SQLite CLI Pipeline", () => {
     const outputPath = join(dir, "reviews.ndjson");
     new ReviewsDatabase(dbPath).close();
     const options = { dbPath, outputPath, format: "ndjson" } as const;
-    const results = await Promise.allSettled([runExport(options), runExport(options)]);
-    expect(results.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const results = await Promise.allSettled([
+      runExport(options),
+      runExport(options),
+    ]);
+    expect(results.map((result) => result.status).sort()).toEqual([
+      "fulfilled",
+      "rejected",
+    ]);
     const refusal = results.find((result) => result.status === "rejected");
     expect(refusal?.reason).toBeInstanceOf(Error);
     expect(refusal?.reason.message).toContain("Pass --overwrite");
     expect(await Bun.file(outputPath).exists()).toBe(true);
     expect(await Bun.file(outputPath).text()).toBe("");
-    expect(readdirSync(dir).filter((name) => name.startsWith(".steam-reviews-export-"))).toEqual([]);
+    expect(
+      readdirSync(dir).filter((name) =>
+        name.startsWith(".steam-reviews-export-"),
+      ),
+    ).toEqual([]);
   });
 
   test("protects the source database through a directory alias", async () => {
@@ -357,12 +463,14 @@ describe("SQLite CLI Pipeline", () => {
     const dbPath = join(dir, "reviews.sqlite");
     new ReviewsDatabase(dbPath).close();
     symlinkSync(dir, join(dir, "alias"), "dir");
-    await expect(runExport({
-      dbPath,
-      outputPath: join(dir, "alias", "reviews.sqlite"),
-      format: "ndjson",
-      overwrite: true,
-    })).rejects.toThrow("must not overwrite the SQLite database");
+    await expect(
+      runExport({
+        dbPath,
+        outputPath: join(dir, "alias", "reviews.sqlite"),
+        format: "ndjson",
+        overwrite: true,
+      }),
+    ).rejects.toThrow("must not overwrite the SQLite database");
   });
 
   test("preserves an existing export if serialization fails", async () => {
@@ -378,9 +486,15 @@ describe("SQLite CLI Pipeline", () => {
       db.run("UPDATE reviews SET raw_json = 'bad json'");
     }
     await Bun.write(outputPath, "existing output");
-    await expect(runExport({ dbPath, outputPath, format: "json", overwrite: true })).rejects.toThrow();
+    await expect(
+      runExport({ dbPath, outputPath, format: "json", overwrite: true }),
+    ).rejects.toThrow();
     expect(await Bun.file(outputPath).text()).toBe("existing output");
-    expect(readdirSync(dir).filter((name) => name.startsWith(".steam-reviews-export-"))).toEqual([]);
+    expect(
+      readdirSync(dir).filter((name) =>
+        name.startsWith(".steam-reviews-export-"),
+      ),
+    ).toEqual([]);
   });
 
   test("backfills app names in an existing database and shows cached names in offline stats", async () => {
@@ -402,13 +516,19 @@ describe("SQLite CLI Pipeline", () => {
       if (appid === "101") {
         const attempts = requestedAppIds.filter((id) => id === appid).length;
         if (attempts === 1) {
-          throw Object.assign(new TypeError("getaddrinfo EAI_AGAIN store.steampowered.com"), { code: "EAI_AGAIN" });
+          throw Object.assign(
+            new TypeError("getaddrinfo EAI_AGAIN store.steampowered.com"),
+            { code: "EAI_AGAIN" },
+          );
         }
         if (attempts === 2) return new Response(null, { status: 503 });
       }
       if (appid === "404") return new Response(null, { status: 503 });
       return Response.json({
-        [appid]: appid === "202" ? { success: false } : { success: true, data: { name: `Game ${appid}` } },
+        [appid]:
+          appid === "202"
+            ? { success: false }
+            : { success: true, data: { name: `Game ${appid}` } },
       });
     }) as typeof fetch;
 
@@ -419,13 +539,35 @@ describe("SQLite CLI Pipeline", () => {
       expect(warn).not.toHaveBeenCalled();
 
       await runStats({ dbPath, backfillAppNames: true });
-      expect(requestedAppIds).toEqual(["101", "101", "101", "202", "303", "404", "404", "404"]);
+      expect(requestedAppIds).toEqual([
+        "101",
+        "101",
+        "101",
+        "202",
+        "303",
+        "404",
+        "404",
+        "404",
+      ]);
       expect(warn).toHaveBeenCalledTimes(2);
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("Could not look up the name for App 202"));
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("Could not look up the name for App 404"));
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("Could not look up the name for App 202"),
+      );
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("Could not look up the name for App 404"),
+      );
 
       await runStats({ dbPath });
-      expect(requestedAppIds).toEqual(["101", "101", "101", "202", "303", "404", "404", "404"]);
+      expect(requestedAppIds).toEqual([
+        "101",
+        "101",
+        "101",
+        "202",
+        "303",
+        "404",
+        "404",
+        "404",
+      ]);
       expect(warn).toHaveBeenCalledTimes(2);
     } finally {
       warn.mockRestore();
@@ -445,7 +587,12 @@ describe("SQLite CLI Pipeline", () => {
     const dir = createTempDir();
     const appid = 4197610;
     const dbPath = join(dir, "reviews.sqlite");
-    const queryKey: ScrapeQueryKey = { filter: "recent", languages: ["all"], reviewType: "all", purchaseType: "all" };
+    const queryKey: ScrapeQueryKey = {
+      filter: "recent",
+      languages: ["all"],
+      reviewType: "all",
+      purchaseType: "all",
+    };
     {
       using db = new ReviewsDatabase(dbPath);
       db.saveAppName(appid, "図書館 Librarian: Tidy Up the Arcane Library!");
@@ -454,15 +601,28 @@ describe("SQLite CLI Pipeline", () => {
         queryKey,
         records: [
           reviewFixture("1", 1_777_507_200),
-          reviewFixture("2", 1_796_169_600, { language: "spanish", voted_up: false }),
+          reviewFixture("2", 1_796_169_600, {
+            language: "spanish",
+            voted_up: false,
+          }),
         ],
         status: "completed",
         totalMatching: 32_681,
       });
-      db.saveRefreshPage({ appid, queryKey, records: [], refreshCursor: "next" });
+      db.saveRefreshPage({
+        appid,
+        queryKey,
+        records: [],
+        refreshCursor: "next",
+      });
       db.savePage({
         appid,
-        queryKey: { ...queryKey, languages: ["english"], reviewType: "positive", purchaseType: "steam" },
+        queryKey: {
+          ...queryKey,
+          languages: ["english"],
+          reviewType: "positive",
+          purchaseType: "steam",
+        },
         records: [],
         status: "in_progress",
         nextCursor: "next",
@@ -474,44 +634,72 @@ describe("SQLite CLI Pipeline", () => {
     }
     {
       using db = new Database(dbPath);
-      db.run("UPDATE scrape_state SET updated_at = ? WHERE appid = ? AND languages = 'all'", [1_796_256_000, appid]);
-      db.run("UPDATE scrape_state SET updated_at = ? WHERE appid = ? AND languages = 'english'", [1_796_083_200, appid]);
+      db.run(
+        "UPDATE scrape_state SET updated_at = ? WHERE appid = ? AND languages = 'all'",
+        [1_796_256_000, appid],
+      );
+      db.run(
+        "UPDATE scrape_state SET updated_at = ? WHERE appid = ? AND languages = 'english'",
+        [1_796_083_200, appid],
+      );
     }
 
     const result = runCli(dir, "stats");
     expect(result.exitCode).toBe(0);
     const output = result.stdout.toString();
     expect(output).toContain("3 apps · 3 reviews · 2 apps with fetch records");
-    expect(output).toMatch(/^App +App ID +Reviews +Positive +Langs +Last review +Last fetch +Fetch status$/m);
-    expect(output).toMatch(/^図書館 Librarian:.*… +4197610 +2 +50\.0% +2 +2026-12-02 +2026-12-03 +Refresh pending$/m);
-    expect(output).toMatch(/^Small Game +101 +1 +100\.0% +1 +2026-12-02 +- +No record$/m);
-    expect(output).toMatch(/^- +202 +0 +- +0 +- +\d{4}-\d{2}-\d{2} +Completed$/m);
-    expect(output.indexOf("4197610")).toBeLessThan(output.indexOf("Small Game"));
+    expect(output).toMatch(
+      /^App +App ID +Reviews +Positive +Langs +Last review +Last fetch +Fetch status$/m,
+    );
+    expect(output).toMatch(
+      /^図書館 Librarian:.*… +4197610 +2 +50\.0% +2 +2026-12-02 +2026-12-03 +Refresh pending$/m,
+    );
+    expect(output).toMatch(
+      /^Small Game +101 +1 +100\.0% +1 +2026-12-02 +- +No record$/m,
+    );
+    expect(output).toMatch(
+      /^- +202 +0 +- +0 +- +\d{4}-\d{2}-\d{2} +Completed$/m,
+    );
+    expect(output.indexOf("4197610")).toBeLessThan(
+      output.indexOf("Small Game"),
+    );
     expect(output.match(/4197610/g)).toHaveLength(1);
 
     const detailed = runCli(dir, "stats", "--appid", String(appid));
     expect(detailed.exitCode).toBe(0);
     const details = detailed.stdout.toString();
-    expect(details).toContain("図書館 Librarian: Tidy Up the Arcane Library! (App ID 4197610)");
+    expect(details).toContain(
+      "図書館 Librarian: Tidy Up the Arcane Library! (App ID 4197610)",
+    );
     expect(details).toMatch(/^Positive +1 \(50\.0%\)$/m);
     expect(details).toMatch(/^Negative +1 \(50\.0%\)$/m);
     expect(details).toMatch(/^Review dates +2026-04-30 to 2026-12-02$/m);
     expect(details).toMatch(/^english +1 +50\.0%$/m);
     expect(details).toMatch(/^spanish +1 +50\.0%$/m);
-    expect(details).toContain("recent · language all · recommendation all · purchase all");
+    expect(details).toContain(
+      "recent · language all · recommendation all · purchase all",
+    );
     expect(details).toContain("Completed (refresh pending)");
     expect(details).toMatch(/^  Stored matching +2$/m);
     expect(details).toMatch(/^  Steam estimate +32,681$/m);
     expect(details).toMatch(/^  Pages fetched +1$/m);
-    expect(details).toContain("recent · language english · recommendation positive · purchase steam");
+    expect(details).toContain(
+      "recent · language english · recommendation positive · purchase steam",
+    );
     expect(details).toMatch(/^  Status +In progress$/m);
     expect(details).toMatch(/^  Stored matching +1$/m);
     expect(details).toMatch(/^  Steam estimate +4$/m);
     expect(details).not.toContain("Small Game");
 
-    expect(runCli(dir, "stats", "--appid", "101").stdout.toString()).toContain("No fetch records for this app.");
-    expect(runCli(dir, "stats", "--appid", "202").stdout.toString()).toMatch(/^Stored reviews +0$/m);
-    expect(runCli(dir, "stats", "--appid", "303").stdout.toString()).toContain("No reviews or fetch records for App ID 303.");
+    expect(runCli(dir, "stats", "--appid", "101").stdout.toString()).toContain(
+      "No fetch records for this app.",
+    );
+    expect(runCli(dir, "stats", "--appid", "202").stdout.toString()).toMatch(
+      /^Stored reviews +0$/m,
+    );
+    expect(runCli(dir, "stats", "--appid", "303").stdout.toString()).toContain(
+      "No reviews or fetch records for App ID 303.",
+    );
 
     const jsonOverview = runCli(dir, "stats", "--format", "json");
     expect(jsonOverview.exitCode).toBe(0);
@@ -520,13 +708,35 @@ describe("SQLite CLI Pipeline", () => {
       total_reviews: 3,
       apps_with_fetch_records: 2,
       apps: [
-        { appid, total_reviews: 2, positive_percentage: 50, latest_fetch: { status: "completed", refresh_pending: true } },
-        { appid: 101, total_reviews: 1, positive_percentage: 100, latest_fetch: null },
-        { appid: 202, total_reviews: 0, positive_percentage: null, latest_fetch: { status: "completed" } },
+        {
+          appid,
+          total_reviews: 2,
+          positive_percentage: 50,
+          latest_fetch: { status: "completed", refresh_pending: true },
+        },
+        {
+          appid: 101,
+          total_reviews: 1,
+          positive_percentage: 100,
+          latest_fetch: null,
+        },
+        {
+          appid: 202,
+          total_reviews: 0,
+          positive_percentage: null,
+          latest_fetch: { status: "completed" },
+        },
       ],
     });
 
-    const jsonDetails = runCli(dir, "stats", "--appid", String(appid), "--format", "json");
+    const jsonDetails = runCli(
+      dir,
+      "stats",
+      "--appid",
+      String(appid),
+      "--format",
+      "json",
+    );
     expect(jsonDetails.exitCode).toBe(0);
     expect(JSON.parse(jsonDetails.stdout.toString())).toMatchObject({
       database: dbPath,
@@ -538,16 +748,35 @@ describe("SQLite CLI Pipeline", () => {
         negative_reviews: 1,
         earliest_created: 1_777_507_200,
         latest_created: 1_796_169_600,
-        languages: [{ language: "english", count: 1 }, { language: "spanish", count: 1 }],
+        languages: [
+          { language: "english", count: 1 },
+          { language: "spanish", count: 1 },
+        ],
         fetch_queries: [
-          { languages: ["all"], status: "completed", refresh_pending: true, stored_matching: 2, total_matching: 32_681 },
-          { languages: ["english"], status: "in_progress", refresh_pending: false, stored_matching: 1, total_matching: 4 },
+          {
+            languages: ["all"],
+            status: "completed",
+            refresh_pending: true,
+            stored_matching: 2,
+            total_matching: 32_681,
+          },
+          {
+            languages: ["english"],
+            status: "in_progress",
+            refresh_pending: false,
+            stored_matching: 1,
+            total_matching: 4,
+          },
         ],
       },
     });
     const absent = runCli(dir, "stats", "--appid", "303", "--format", "json");
     expect(absent.exitCode).toBe(0);
-    expect(JSON.parse(absent.stdout.toString())).toEqual({ database: dbPath, appid: 303, app: null });
+    expect(JSON.parse(absent.stdout.toString())).toEqual({
+      database: dbPath,
+      appid: 303,
+      app: null,
+    });
   });
 
   test("resumes an interrupted fetch from saved cursor and skips when already completed", async () => {
@@ -556,12 +785,16 @@ describe("SQLite CLI Pipeline", () => {
     const requestedCursors: string[] = [];
     const requestedAppIds: (string | null)[] = [];
 
-    const mockFetch = async (input: string | URL | Request): Promise<Response> => {
+    const mockFetch = async (
+      input: string | URL | Request,
+    ): Promise<Response> => {
       const urlString = input instanceof Request ? input.url : input.toString();
       const url = new URL(urlString);
       if (url.hostname === "store.steampowered.com") {
         requestedAppIds.push(url.searchParams.get("appids"));
-        return Response.json({ 999: { success: true, data: { name: "Test Game" } } });
+        return Response.json({
+          999: { success: true, data: { name: "Test Game" } },
+        });
       }
       const payload = JSON.parse(url.searchParams.get("input_json") ?? "{}");
       const cursor = payload.cursor ?? "*";
@@ -576,7 +809,7 @@ describe("SQLite CLI Pipeline", () => {
               total_matching: 3,
             },
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
 
@@ -589,7 +822,7 @@ describe("SQLite CLI Pipeline", () => {
               total_matching: 3,
             },
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
 
@@ -597,7 +830,7 @@ describe("SQLite CLI Pipeline", () => {
         JSON.stringify({
           response: { reviews: [], cursor: "cursor_3", total_matching: 3 },
         }),
-        { status: 200, headers: { "Content-Type": "application/json" } }
+        { status: 200, headers: { "Content-Type": "application/json" } },
       );
     };
 
@@ -676,60 +909,75 @@ describe("SQLite CLI Pipeline", () => {
   test.each([
     [2, "in_progress", "saved"],
     [1, "completed", null],
-  ] as const)("resuming an empty cursor with estimate %s leaves scrape state %s", async (estimate, status, cursor) => {
-    const dbPath = join(createTempDir(), "reviews.sqlite");
-    const queryKey: ScrapeQueryKey = {
-      filter: "recent",
-      languages: ["all"],
-      reviewType: "all",
-      purchaseType: "all",
-    };
-    {
-      using db = new ReviewsDatabase(dbPath);
-      db.savePage({
-        appid: 101,
-        queryKey,
-        records: [reviewFixture("stored", 100)],
-        status: "in_progress",
-        nextCursor: "saved",
-        totalMatching: estimate,
-      });
-    }
+  ] as const)(
+    "resuming an empty cursor with estimate %s leaves scrape state %s",
+    async (estimate, status, cursor) => {
+      const dbPath = join(createTempDir(), "reviews.sqlite");
+      const queryKey: ScrapeQueryKey = {
+        filter: "recent",
+        languages: ["all"],
+        reviewType: "all",
+        purchaseType: "all",
+      };
+      {
+        using db = new ReviewsDatabase(dbPath);
+        db.savePage({
+          appid: 101,
+          queryKey,
+          records: [reviewFixture("stored", 100)],
+          status: "in_progress",
+          nextCursor: "saved",
+          totalMatching: estimate,
+        });
+      }
 
-    const client = new SteamReviewsClient();
-    spyOn(client, "iteratePages").mockImplementation(async function* (options) {
-      expect(options.initialCursor).toBe("saved");
-    });
-    const warn = spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const result = await runFetch({
-        ...queryKey,
-        appid: 101,
-        dbPath,
-        delayMs: 0,
-        limit: 0,
-        refresh: false,
-        fresh: false,
-        client,
-      });
-      expect(result.pagesFetched).toBe(0);
-      using db = new ReviewsDatabase(dbPath);
-      expect(db.getScrapeState(101, queryKey)).toMatchObject({ status, next_cursor: cursor });
-      expect(warn).toHaveBeenCalledTimes(estimate > 1 ? 1 : 0);
-    } finally {
-      warn.mockRestore();
-    }
-  });
+      const client = new SteamReviewsClient();
+      spyOn(client, "iteratePages").mockImplementation(
+        async function* (options) {
+          expect(options.initialCursor).toBe("saved");
+        },
+      );
+      const warn = spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const result = await runFetch({
+          ...queryKey,
+          appid: 101,
+          dbPath,
+          delayMs: 0,
+          limit: 0,
+          refresh: false,
+          fresh: false,
+          client,
+        });
+        expect(result.pagesFetched).toBe(0);
+        using db = new ReviewsDatabase(dbPath);
+        expect(db.getScrapeState(101, queryKey)).toMatchObject({
+          status,
+          next_cursor: cursor,
+        });
+        expect(warn).toHaveBeenCalledTimes(estimate > 1 ? 1 : 0);
+      } finally {
+        warn.mockRestore();
+      }
+    },
+  );
 
   test("calculates ETA from a rolling five-page window using immutable progress state", () => {
     const options = { refresh: false, limit: 0 };
     const plan = { trackStored: false, savedEstimate: 10 };
-    const batch = { inserted: 1, updated: 0, unchanged: 0, updatedTimestampCount: 0 };
+    const batch = {
+      inserted: 1,
+      updated: 0,
+      unchanged: 0,
+      updatedTimestampCount: 0,
+    };
     let progress = createProgressState(0, 0);
     let run = createFetchRun();
     const messages: string[] = [];
 
-    for (const [index, now] of [10000, 11000, 12000, 13000, 14000, 15000].entries()) {
+    for (const [index, now] of [
+      10000, 11000, 12000, 13000, 14000, 15000,
+    ].entries()) {
       const page = {
         pageNumber: index + 1,
         cursor: String(index),
@@ -778,7 +1026,9 @@ describe("SQLite CLI Pipeline", () => {
       reviewType: "positive",
       purchaseType: "steam",
     };
-    const storedReviews = Array.from({ length: 5 }, (_, index) => reviewFixture(`stored-${index}`, 100));
+    const storedReviews = Array.from({ length: 5 }, (_, index) =>
+      reviewFixture(`stored-${index}`, 100),
+    );
     const estimate = mode === "no estimate" ? undefined : 20;
     {
       using db = new ReviewsDatabase(dbPath);
@@ -800,7 +1050,9 @@ describe("SQLite CLI Pipeline", () => {
 
     const client = new SteamReviewsClient();
     const incoming = [
-      ...Array.from({ length: 5 }, (_, index) => reviewFixture(`new-${index}`, 200)),
+      ...Array.from({ length: 5 }, (_, index) =>
+        reviewFixture(`new-${index}`, 200),
+      ),
       ...storedReviews,
       reviewFixture("last", 100),
     ];
@@ -811,7 +1063,8 @@ describe("SQLite CLI Pipeline", () => {
         yield {
           pageNumber,
           cursor: String(pageNumber),
-          nextCursor: pageNumber < incoming.length ? String(pageNumber + 1) : undefined,
+          nextCursor:
+            pageNumber < incoming.length ? String(pageNumber + 1) : undefined,
           reviews: [review],
           fetchedCount: 1,
         };
@@ -830,7 +1083,9 @@ describe("SQLite CLI Pipeline", () => {
         fresh: mode === "fresh",
         client,
       });
-      const pages = log.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith("[Page "));
+      const pages = log.mock.calls
+        .map(([line]) => String(line))
+        .filter((line) => line.startsWith("[Page "));
       expect(pages[0]).not.toContain("ETA");
       expect(pages[4]).toContain(pageFiveProgress);
       if (mode === "refresh" || mode === "no estimate") {
@@ -864,19 +1119,19 @@ describe("SQLite CLI Pipeline", () => {
           reviewType: "all",
           purchaseType: "all",
         },
-        records: [
-          reviewFixture("r2", 200),
-          reviewFixture("r1", 100),
-        ],
+        records: [reviewFixture("r2", 200), reviewFixture("r1", 100)],
         status: "completed",
       });
     }
 
     const requestedCursors: string[] = [];
-    const mockFetch = async (input: string | URL | Request): Promise<Response> => {
+    const mockFetch = async (
+      input: string | URL | Request,
+    ): Promise<Response> => {
       const urlString = input instanceof Request ? input.url : input.toString();
       const url = new URL(urlString);
-      if (url.hostname === "store.steampowered.com") return new Response(null, { status: 503 });
+      if (url.hostname === "store.steampowered.com")
+        return new Response(null, { status: 503 });
       const payload = JSON.parse(url.searchParams.get("input_json") ?? "{}");
       const cursor = payload.cursor ?? "*";
       requestedCursors.push(cursor);
@@ -890,7 +1145,7 @@ describe("SQLite CLI Pipeline", () => {
               total_matching: 4,
             },
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
 
@@ -904,7 +1159,7 @@ describe("SQLite CLI Pipeline", () => {
               total_matching: 4,
             },
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
 
@@ -948,8 +1203,10 @@ describe("SQLite CLI Pipeline", () => {
           refresh: true,
           fresh: false,
           client: new SteamReviewsClient(),
-        })
-      ).rejects.toThrow("--refresh is only supported with chronological filters");
+        }),
+      ).rejects.toThrow(
+        "--refresh is only supported with chronological filters",
+      );
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -963,21 +1220,51 @@ describe("SQLite CLI Pipeline", () => {
     const ndjsonOut = join(dir, "out.ndjson");
     const jsonOut = join(dir, "out.json");
 
-    const r1 = reviewFixture("10", 1000, { language: "english", voted_up: true, custom_tag: "v1" });
-    const r2 = reviewFixture("11", 900, { language: "spanish", voted_up: false });
-    const r3 = reviewFixture("20", 800, { language: "english", voted_up: false });
+    const r1 = reviewFixture("10", 1000, {
+      language: "english",
+      voted_up: true,
+      custom_tag: "v1",
+    });
+    const r2 = reviewFixture("11", 900, {
+      language: "spanish",
+      voted_up: false,
+    });
+    const r3 = reviewFixture("20", 800, {
+      language: "english",
+      voted_up: false,
+    });
 
     await Bun.write(ndjsonIn, `${JSON.stringify(r1)}\n${JSON.stringify(r2)}\n`);
     await Bun.write(jsonIn, JSON.stringify([r3], null, 2));
 
-    const importNdjson = await runImport({ dbPath, inputPath: ndjsonIn, appid: 751780 });
-    expect(importNdjson).toMatchObject({ totalParsed: 2, inserted: 2, skipped: 0 });
+    const importNdjson = await runImport({
+      dbPath,
+      inputPath: ndjsonIn,
+      appid: 751780,
+    });
+    expect(importNdjson).toMatchObject({
+      totalParsed: 2,
+      inserted: 2,
+      skipped: 0,
+    });
 
-    const importJson = await runImport({ dbPath, inputPath: jsonIn, appid: 690040 });
-    expect(importJson).toMatchObject({ totalParsed: 1, inserted: 1, skipped: 0 });
+    const importJson = await runImport({
+      dbPath,
+      inputPath: jsonIn,
+      appid: 690040,
+    });
+    expect(importJson).toMatchObject({
+      totalParsed: 1,
+      inserted: 1,
+      skipped: 0,
+    });
 
     // Re-importing is idempotent
-    const reimport = await runImport({ dbPath, inputPath: ndjsonIn, appid: 751780 });
+    const reimport = await runImport({
+      dbPath,
+      inputPath: ndjsonIn,
+      appid: 751780,
+    });
     expect(reimport).toMatchObject({ inserted: 0, unchanged: 2 });
 
     // Export filtered NDJSON
@@ -1007,15 +1294,24 @@ describe("SQLite CLI Pipeline", () => {
       appid?: number;
       recommendationid: string;
     }>;
-    expect(parsedArray.map((item) => [item.appid, item.recommendationid])).toEqual([
+    expect(
+      parsedArray.map((item) => [item.appid, item.recommendationid]),
+    ).toEqual([
       [690040, "20"],
       [751780, "10"],
       [751780, "11"],
     ]);
 
     const roundTripDbPath = join(dir, "roundtrip.sqlite");
-    const roundTripImport = await runImport({ dbPath: roundTripDbPath, inputPath: jsonOut });
-    expect(roundTripImport).toMatchObject({ totalParsed: 3, inserted: 3, skipped: 0 });
+    const roundTripImport = await runImport({
+      dbPath: roundTripDbPath,
+      inputPath: jsonOut,
+    });
+    expect(roundTripImport).toMatchObject({
+      totalParsed: 3,
+      inserted: 3,
+      skipped: 0,
+    });
     {
       using rtDb = new ReviewsDatabase(roundTripDbPath);
       expect(rtDb.countReviews(690040)).toBe(1);
@@ -1024,10 +1320,10 @@ describe("SQLite CLI Pipeline", () => {
 
     // Export refuses to overwrite the active SQLite database or its WAL sidecar
     await expect(
-      runExport({ dbPath, outputPath: dbPath, format: "ndjson" })
+      runExport({ dbPath, outputPath: dbPath, format: "ndjson" }),
     ).rejects.toThrow("must not overwrite the SQLite database");
     await expect(
-      runExport({ dbPath, outputPath: `${dbPath}-wal`, format: "json" })
+      runExport({ dbPath, outputPath: `${dbPath}-wal`, format: "json" }),
     ).rejects.toThrow("must not overwrite the SQLite database");
   });
 
@@ -1037,10 +1333,13 @@ describe("SQLite CLI Pipeline", () => {
     const controller = new AbortController();
     const requestedCursors: string[] = [];
 
-    const mockFetch = async (input: string | URL | Request): Promise<Response> => {
+    const mockFetch = async (
+      input: string | URL | Request,
+    ): Promise<Response> => {
       const urlString = input instanceof Request ? input.url : input.toString();
       const url = new URL(urlString);
-      if (url.hostname === "store.steampowered.com") return new Response(null, { status: 503 });
+      if (url.hostname === "store.steampowered.com")
+        return new Response(null, { status: 503 });
       const payload = JSON.parse(url.searchParams.get("input_json") ?? "{}");
       const cursor = payload.cursor ?? "*";
       requestedCursors.push(cursor);
@@ -1056,7 +1355,7 @@ describe("SQLite CLI Pipeline", () => {
               total_matching: 2,
             },
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
 
@@ -1069,13 +1368,13 @@ describe("SQLite CLI Pipeline", () => {
               total_matching: 2,
             },
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
 
       return new Response(
         JSON.stringify({ response: { reviews: [], cursor: "cursor_end" } }),
-        { status: 200, headers: { "Content-Type": "application/json" } }
+        { status: 200, headers: { "Content-Type": "application/json" } },
       );
     };
 
@@ -1150,10 +1449,13 @@ describe("SQLite CLI Pipeline", () => {
     const controller = new AbortController();
     const requestedCursors: string[] = [];
 
-    const mockFetch = async (input: string | URL | Request): Promise<Response> => {
+    const mockFetch = async (
+      input: string | URL | Request,
+    ): Promise<Response> => {
       const urlString = input instanceof Request ? input.url : input.toString();
       const url = new URL(urlString);
-      if (url.hostname === "store.steampowered.com") return new Response(null, { status: 503 });
+      if (url.hostname === "store.steampowered.com")
+        return new Response(null, { status: 503 });
       const payload = JSON.parse(url.searchParams.get("input_json") ?? "{}");
       const cursor = payload.cursor ?? "*";
       requestedCursors.push(cursor);
@@ -1168,7 +1470,7 @@ describe("SQLite CLI Pipeline", () => {
               total_matching: 3,
             },
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
 
@@ -1181,7 +1483,7 @@ describe("SQLite CLI Pipeline", () => {
               total_matching: 3,
             },
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
 
@@ -1193,7 +1495,7 @@ describe("SQLite CLI Pipeline", () => {
             total_matching: 3,
           },
         }),
-        { status: 200, headers: { "Content-Type": "application/json" } }
+        { status: 200, headers: { "Content-Type": "application/json" } },
       );
     };
 
@@ -1249,9 +1551,15 @@ describe("SQLite CLI Pipeline", () => {
   test("validates numeric CLI helpers and safely formats out-of-range timestamps", () => {
     expect(parseNonNegativeInt("0", "--limit")).toBe(0);
     expect(parseNonNegativeInt("500", "--limit")).toBe(500);
-    expect(() => parseNonNegativeInt("abc", "--limit")).toThrow("non-negative integer");
-    expect(() => parseNonNegativeInt("-10", "--delay")).toThrow("non-negative integer");
-    expect(() => parseNonNegativeInt("", "--limit")).toThrow("non-negative integer");
+    expect(() => parseNonNegativeInt("abc", "--limit")).toThrow(
+      "non-negative integer",
+    );
+    expect(() => parseNonNegativeInt("-10", "--delay")).toThrow(
+      "non-negative integer",
+    );
+    expect(() => parseNonNegativeInt("", "--limit")).toThrow(
+      "non-negative integer",
+    );
 
     expect(tryParseAppId("3263320")).toBe(3263320);
     expect(tryParseAppId(3263320)).toBe(3263320);
@@ -1260,7 +1568,9 @@ describe("SQLite CLI Pipeline", () => {
 
     expect(readBooleanFlag(undefined, "--overwrite")).toBe(false);
     expect(readBooleanFlag(true, "--overwrite")).toBe(true);
-    expect(() => readBooleanFlag("yes", "--overwrite")).toThrow("--overwrite does not accept a value");
+    expect(() => readBooleanFlag("yes", "--overwrite")).toThrow(
+      "--overwrite does not accept a value",
+    );
 
     expect(parseExportFormat("JSON")).toBe("json");
     expect(parseExportFormat("ndjson")).toBe("ndjson");

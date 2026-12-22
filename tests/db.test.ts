@@ -57,7 +57,11 @@ describe("ReviewsDatabase", () => {
       nextCursor: "cursor_page_2",
       status: "in_progress",
       totalMatching: 4,
-      querySummary: { num_reviews: 2, total_reviews: 4, review_score_desc: "Positive" },
+      querySummary: {
+        num_reviews: 2,
+        total_reviews: 4,
+        review_score_desc: "Positive",
+      },
     });
 
     expect(page1).toEqual({
@@ -161,8 +165,8 @@ describe("ReviewsDatabase", () => {
     const result = store.upsertBatch(425210, [withExtra]);
     expect(result.inserted).toBe(1);
 
-    const exported = Array.from(store.iterateRawJson({ appid: 425210 })).map((line) =>
-      JSON.parse(line)
+    const exported = Array.from(store.iterateRawJson({ appid: 425210 })).map(
+      (line) => JSON.parse(line),
     );
     expect(exported.length).toBe(1);
     expect(exported[0]?.future_valve_metric).toBe(42);
@@ -183,13 +187,17 @@ describe("ReviewsDatabase", () => {
       }),
     ]);
 
-    expect(store.searchReviews("vulkan", { appid: 100 }).map((r) => r.recommendationid)).toEqual([
-      "fts-1",
-    ]);
+    expect(
+      store
+        .searchReviews("vulkan", { appid: 100 })
+        .map((r) => r.recommendationid),
+    ).toEqual(["fts-1"]);
     // Verify developer_response-only token is indexed
-    expect(store.searchReviews("shader", { appid: 100 }).map((r) => r.recommendationid)).toEqual([
-      "fts-1",
-    ]);
+    expect(
+      store
+        .searchReviews("shader", { appid: 100 })
+        .map((r) => r.recommendationid),
+    ).toEqual(["fts-1"]);
 
     // Update review text via upsert -> old token removed, new token searchable
     store.upsertBatch(100, [
@@ -203,27 +211,54 @@ describe("ReviewsDatabase", () => {
 
     expect(store.searchReviews("vulkan", { appid: 100 })).toEqual([]);
     expect(
-      store.searchReviews("stability", { appid: 100 }).map((r) => r.recommendationid)
+      store
+        .searchReviews("stability", { appid: 100 })
+        .map((r) => r.recommendationid),
     ).toEqual(["fts-1"]);
 
     // Delete row -> removed from FTS5 cleanly
-    store.db.run("DELETE FROM reviews WHERE appid = ? AND recommendationid = ?", [100, "fts-1"]);
+    store.db.run(
+      "DELETE FROM reviews WHERE appid = ? AND recommendationid = ?",
+      [100, "fts-1"],
+    );
     expect(store.searchReviews("stability", { appid: 100 })).toEqual([]);
-    expect(store.searchReviews("Deck", { appid: 100 }).map((r) => r.recommendationid)).toEqual([
-      "fts-2",
-    ]);
+    expect(
+      store
+        .searchReviews("Deck", { appid: 100 })
+        .map((r) => r.recommendationid),
+    ).toEqual(["fts-2"]);
   });
 
   test("filters exported raw_json by appid, language, reviewType, and limit", () => {
     using store = new ReviewsDatabase(":memory:");
 
     store.upsertBatch(10, [
-      makeRecord({ recommendationid: "a", language: "english", voted_up: true, timestamp_created: 300 }),
-      makeRecord({ recommendationid: "b", language: "english", voted_up: false, timestamp_created: 200 }),
-      makeRecord({ recommendationid: "c", language: "russian", voted_up: false, timestamp_created: 100 }),
+      makeRecord({
+        recommendationid: "a",
+        language: "english",
+        voted_up: true,
+        timestamp_created: 300,
+      }),
+      makeRecord({
+        recommendationid: "b",
+        language: "english",
+        voted_up: false,
+        timestamp_created: 200,
+      }),
+      makeRecord({
+        recommendationid: "c",
+        language: "russian",
+        voted_up: false,
+        timestamp_created: 100,
+      }),
     ]);
     store.upsertBatch(20, [
-      makeRecord({ recommendationid: "d", language: "english", voted_up: false, timestamp_created: 400 }),
+      makeRecord({
+        recommendationid: "d",
+        language: "english",
+        voted_up: false,
+        timestamp_created: 400,
+      }),
     ]);
 
     const filtered = Array.from(
@@ -231,7 +266,7 @@ describe("ReviewsDatabase", () => {
         appid: 10,
         language: "english",
         reviewType: "negative",
-      })
+      }),
     ).map((s) => JSON.parse(s).recommendationid);
 
     expect(filtered).toEqual(["b"]);
@@ -296,19 +331,31 @@ describe("ReviewsDatabase", () => {
     });
 
     const storedAfterStale = store.db
-      .query<{ review: string; timestamp_updated: number; votes_up: number; raw_json: string }, [number, string]>(
-        "SELECT review, timestamp_updated, votes_up, raw_json FROM reviews WHERE appid = ? AND recommendationid = ?"
+      .query<
+        {
+          review: string;
+          timestamp_updated: number;
+          votes_up: number;
+          raw_json: string;
+        },
+        [number, string]
+      >(
+        "SELECT review, timestamp_updated, votes_up, raw_json FROM reviews WHERE appid = ? AND recommendationid = ?",
       )
       .get(751780, "rev-1");
 
     expect(storedAfterStale?.review).toBe("Updated newer review text");
     expect(storedAfterStale?.timestamp_updated).toBe(200);
     expect(storedAfterStale?.votes_up).toBe(10);
-    expect(JSON.parse(storedAfterStale!.raw_json).review).toBe("Updated newer review text");
+    expect(JSON.parse(storedAfterStale!.raw_json).review).toBe(
+      "Updated newer review text",
+    );
     expect(store.searchReviews("Stale", { appid: 751780 })).toEqual([]);
-    expect(store.searchReviews("Updated", { appid: 751780 }).map((r) => r.recommendationid)).toEqual([
-      "rev-1",
-    ]);
+    expect(
+      store
+        .searchReviews("Updated", { appid: 751780 })
+        .map((r) => r.recommendationid),
+    ).toEqual(["rev-1"]);
 
     // Equal-timestamp refresh DOES update mutable metadata such as votes_up
     store.upsertBatch(751780, [
@@ -322,7 +369,7 @@ describe("ReviewsDatabase", () => {
 
     const storedAfterEqual = store.db
       .query<{ votes_up: number }, [number, string]>(
-        "SELECT votes_up FROM reviews WHERE appid = ? AND recommendationid = ?"
+        "SELECT votes_up FROM reviews WHERE appid = ? AND recommendationid = ?",
       )
       .get(751780, "rev-1");
     expect(storedAfterEqual?.votes_up).toBe(25);
@@ -350,7 +397,7 @@ describe("ReviewsDatabase", () => {
         ],
         nextCursor: "cursor_after_poison",
         status: "in_progress",
-      })
+      }),
     ).toThrow("simulated failure");
 
     expect(store.countReviews(42)).toBe(0);
@@ -364,8 +411,18 @@ describe("ReviewsDatabase", () => {
       appid: 77,
       queryKey: DEFAULT_QUERY,
       records: [
-        makeRecord({ recommendationid: "h1", language: "english", voted_up: true, steam_purchase: true }),
-        makeRecord({ recommendationid: "h2", language: "russian", voted_up: false, steam_purchase: false }),
+        makeRecord({
+          recommendationid: "h1",
+          language: "english",
+          voted_up: true,
+          steam_purchase: true,
+        }),
+        makeRecord({
+          recommendationid: "h2",
+          language: "russian",
+          voted_up: false,
+          steam_purchase: false,
+        }),
       ],
       nextCursor: "hist_cursor_2",
       status: "in_progress",
@@ -375,7 +432,12 @@ describe("ReviewsDatabase", () => {
       appid: 77,
       queryKey: DEFAULT_QUERY,
       records: [
-        makeRecord({ recommendationid: "new-1", language: "english", voted_up: false, steam_purchase: true }),
+        makeRecord({
+          recommendationid: "new-1",
+          language: "english",
+          voted_up: false,
+          steam_purchase: true,
+        }),
       ],
       refreshCursor: "refresh_page_2",
     });
@@ -395,7 +457,7 @@ describe("ReviewsDatabase", () => {
         languages: ["russian"],
         reviewType: "all",
         purchaseType: "all",
-      })
+      }),
     ).toBe(1);
     expect(
       store.countReviewsForQuery(77, {
@@ -403,7 +465,7 @@ describe("ReviewsDatabase", () => {
         languages: ["english"],
         reviewType: "negative",
         purchaseType: "steam",
-      })
+      }),
     ).toBe(1);
   });
 });

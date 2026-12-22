@@ -1,5 +1,10 @@
 import type { ReviewPage, SteamReviewsClient } from "../client.ts";
-import type { ReviewsDatabase, ScrapeQueryKey, ScrapeState, UpsertBatchResult } from "../db.ts";
+import type {
+  ReviewsDatabase,
+  ScrapeQueryKey,
+  ScrapeState,
+  UpsertBatchResult,
+} from "../db.ts";
 import type { PurchaseType, ReviewFilter, ReviewType } from "../filters.ts";
 import type { QuerySummary } from "../review-schema.ts";
 
@@ -60,18 +65,28 @@ export function validateFetchOptions(options: FetchCommandOptions): void {
     throw new Error("Cannot combine --refresh and --fresh in the same run.");
   }
 
-  if (options.refresh && options.filter !== "recent" && options.filter !== "updated") {
+  if (
+    options.refresh &&
+    options.filter !== "recent" &&
+    options.filter !== "updated"
+  ) {
     throw new Error(
-      `--refresh is only supported with chronological filters ('recent' or 'updated'), got '${options.filter}'.`
+      `--refresh is only supported with chronological filters ('recent' or 'updated'), got '${options.filter}'.`,
     );
   }
 }
 
-function selectFetchMode(options: FetchCommandOptions, existingState: ScrapeState | null): FetchMode {
+function selectFetchMode(
+  options: FetchCommandOptions,
+  existingState: ScrapeState | null,
+): FetchMode {
   if (options.fresh) return { kind: "fresh", initialCursor: "*" };
   if (options.refresh) {
     if (existingState?.refresh_cursor) {
-      return { kind: "resume-refresh", initialCursor: existingState.refresh_cursor };
+      return {
+        kind: "resume-refresh",
+        initialCursor: existingState.refresh_cursor,
+      };
     }
     return { kind: "refresh", initialCursor: "*" };
   }
@@ -88,7 +103,10 @@ function selectFetchMode(options: FetchCommandOptions, existingState: ScrapeStat
   return { kind: "full", initialCursor: "*" };
 }
 
-export function prepareFetch(db: ReviewsDatabase, options: FetchCommandOptions): FetchPlan {
+export function prepareFetch(
+  db: ReviewsDatabase,
+  options: FetchCommandOptions,
+): FetchPlan {
   const queryKey: ScrapeQueryKey = {
     filter: options.filter,
     languages: options.languages,
@@ -124,7 +142,7 @@ export function persistPage(
   options: FetchCommandOptions,
   plan: FetchPlan,
   page: ReviewPage,
-  isLastPageFromApi: boolean
+  isLastPageFromApi: boolean,
 ): UpsertBatchResult {
   const common = {
     appid: options.appid,
@@ -148,7 +166,7 @@ export function recordPage(
   run: FetchRun,
   page: ReviewPage,
   batch: UpsertBatchResult,
-  isLastPageFromApi: boolean
+  isLastPageFromApi: boolean,
 ): FetchRun {
   return {
     ...run,
@@ -166,10 +184,14 @@ export function recordPage(
 export function shouldStopRefresh(
   options: FetchCommandOptions,
   page: ReviewPage,
-  batch: UpsertBatchResult
+  batch: UpsertBatchResult,
 ): boolean {
-  return options.refresh && page.reviews.length > 0 && batch.inserted === 0 &&
-    (options.filter === "recent" || batch.updatedTimestampCount === 0);
+  return (
+    options.refresh &&
+    page.reviews.length > 0 &&
+    batch.inserted === 0 &&
+    (options.filter === "recent" || batch.updatedTimestampCount === 0)
+  );
 }
 
 export function finalizeFetch(
@@ -177,17 +199,24 @@ export function finalizeFetch(
   options: FetchCommandOptions,
   plan: FetchPlan,
   run: FetchRun,
-  interrupted: boolean
+  interrupted: boolean,
 ): void {
-  const hitLimitBeforeEnd = options.limit > 0 && run.totalYielded >= options.limit && !run.sawTerminalCursor;
+  const hitLimitBeforeEnd =
+    options.limit > 0 &&
+    run.totalYielded >= options.limit &&
+    !run.sawTerminalCursor;
   if (interrupted || hitLimitBeforeEnd) return;
 
   if (options.refresh) {
-    if (!run.stoppedEarlyOnRefresh) db.clearRefreshCursor(options.appid, plan.queryKey);
+    if (!run.stoppedEarlyOnRefresh)
+      db.clearRefreshCursor(options.appid, plan.queryKey);
     return;
   }
 
-  const totalStoredForQuery = db.countReviewsForQuery(options.appid, plan.queryKey);
+  const totalStoredForQuery = db.countReviewsForQuery(
+    options.appid,
+    plan.queryKey,
+  );
   const suspectedStaleCursor =
     plan.mode.kind === "resume" &&
     run.pagesFetched === 0 &&
@@ -196,19 +225,24 @@ export function finalizeFetch(
 
   if (suspectedStaleCursor) {
     console.warn(
-      `Warning: Resumed cursor returned 0 reviews while DB has ${totalStoredForQuery} / ~${plan.savedEstimate} matching this query. The saved cursor may have expired; leaving state as in_progress. Re-run with --fresh to restart safely.`
+      `Warning: Resumed cursor returned 0 reviews while DB has ${totalStoredForQuery} / ~${plan.savedEstimate} matching this query. The saved cursor may have expired; leaving state as in_progress. Re-run with --fresh to restart safely.`,
     );
     return;
   }
 
-  db.markScrapeCompleted(options.appid, plan.queryKey, run.lastTotalMatching, run.lastQuerySummary);
+  db.markScrapeCompleted(
+    options.appid,
+    plan.queryKey,
+    run.lastTotalMatching,
+    run.lastQuerySummary,
+  );
 }
 
 export function summarizeFetch(
   run: FetchRun,
   totalInDbForApp: number,
   interrupted: boolean,
-  alreadyCompleted = false
+  alreadyCompleted = false,
 ): FetchCommandSummary {
   return {
     pagesFetched: run.pagesFetched,

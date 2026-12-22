@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { SchemaValidationError } from "ky";
 import { SteamReviewsClient } from "../src/client.ts";
-import { getAppReviewsResponseSchema, reviewSchema } from "../src/review-schema.ts";
+import {
+  getAppReviewsResponseSchema,
+  reviewSchema,
+} from "../src/review-schema.ts";
 
 function makeReview(overrides: Record<string, unknown> = {}) {
   return {
@@ -77,9 +80,19 @@ describe("Steam Reviews Schema Validation", () => {
     expect(parsed.developer_response).toBeUndefined();
     expect(parsed.hardware).toBeUndefined();
 
-    expect(reviewSchema.safeParse(makeReview({ recommendationid: 123456789 })).success).toBe(false);
-    expect(reviewSchema.safeParse(makeReview({ weighted_vote_score: "0.5" })).success).toBe(false);
-    expect(reviewSchema.safeParse(makeReview({ weighted_vote_score: Number.POSITIVE_INFINITY })).success).toBe(false);
+    expect(
+      reviewSchema.safeParse(makeReview({ recommendationid: 123456789 }))
+        .success,
+    ).toBe(false);
+    expect(
+      reviewSchema.safeParse(makeReview({ weighted_vote_score: "0.5" }))
+        .success,
+    ).toBe(false);
+    expect(
+      reviewSchema.safeParse(
+        makeReview({ weighted_vote_score: Number.POSITIVE_INFINITY }),
+      ).success,
+    ).toBe(false);
   });
 
   test("validates full GetAppReviewsResponse structure", () => {
@@ -102,7 +115,9 @@ describe("Steam Reviews Schema Validation", () => {
     const parsed = getAppReviewsResponseSchema.parse(rawResponse);
     expect(parsed.response.reviews.length).toBe(1);
     expect(parsed.response.cursor).toBe("cursor_page_2");
-    expect(parsed.response.query_summary?.review_score_desc).toBe("Very Positive");
+    expect(parsed.response.query_summary?.review_score_desc).toBe(
+      "Very Positive",
+    );
   });
 
   test("preserves unknown fields from Steam API via looseObject", () => {
@@ -121,13 +136,19 @@ describe("Steam Reviews Schema Validation", () => {
 
     const parsed = reviewSchema.parse(rawReview) as Record<string, unknown>;
     expect(parsed.future_valve_field).toEqual({ tier: "gold" });
-    expect((parsed.author as Record<string, unknown>).new_author_badge).toBe("veteran");
+    expect((parsed.author as Record<string, unknown>).new_author_badge).toBe(
+      "veteran",
+    );
   });
 
   test("rejects malformed review items strictly", () => {
     expect(reviewSchema.safeParse({ review: "no id" }).success).toBe(false);
-    expect(reviewSchema.safeParse(makeReview({ recommendationid: "" })).success).toBe(false);
-    expect(reviewSchema.safeParse(makeReview({ recommendationid: "   " })).success).toBe(false);
+    expect(
+      reviewSchema.safeParse(makeReview({ recommendationid: "" })).success,
+    ).toBe(false);
+    expect(
+      reviewSchema.safeParse(makeReview({ recommendationid: "   " })).success,
+    ).toBe(false);
     expect(reviewSchema.safeParse("not-an-object").success).toBe(false);
     expect(
       reviewSchema.safeParse(
@@ -138,8 +159,8 @@ describe("Steam Reviews Schema Validation", () => {
             playtime_last_two_weeks: 0,
             last_played: 1700000000,
           },
-        })
-      ).success
+        }),
+      ).success,
     ).toBe(false);
   });
 });
@@ -149,7 +170,9 @@ describe("SteamReviewsClient Pagination Logic", () => {
     let callCount = 0;
 
     // Custom mock fetch to simulate Steam API responses with pagination
-    const mockFetch = async (input: string | URL | Request): Promise<Response> => {
+    const mockFetch = async (
+      input: string | URL | Request,
+    ): Promise<Response> => {
       callCount++;
       const urlString = input instanceof Request ? input.url : input.toString();
       const url = new URL(urlString);
@@ -161,14 +184,23 @@ describe("SteamReviewsClient Pagination Logic", () => {
           JSON.stringify({
             response: {
               reviews: [
-                makeReview({ recommendationid: "rev-1", timestamp_created: 1700000001, timestamp_updated: 1700000001 }),
-                makeReview({ recommendationid: "rev-2", voted_up: false, timestamp_created: 1700000002, timestamp_updated: 1700000002 }),
+                makeReview({
+                  recommendationid: "rev-1",
+                  timestamp_created: 1700000001,
+                  timestamp_updated: 1700000001,
+                }),
+                makeReview({
+                  recommendationid: "rev-2",
+                  voted_up: false,
+                  timestamp_created: 1700000002,
+                  timestamp_updated: 1700000002,
+                }),
               ],
               cursor: "cursor_page_2",
               total_matching: 3,
             },
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
 
@@ -177,13 +209,17 @@ describe("SteamReviewsClient Pagination Logic", () => {
           JSON.stringify({
             response: {
               reviews: [
-                makeReview({ recommendationid: "rev-3", timestamp_created: 1700000003, timestamp_updated: 1700000003 }),
+                makeReview({
+                  recommendationid: "rev-3",
+                  timestamp_created: 1700000003,
+                  timestamp_updated: 1700000003,
+                }),
               ],
               cursor: "cursor_page_3",
               total_matching: 3,
             },
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
 
@@ -196,7 +232,7 @@ describe("SteamReviewsClient Pagination Logic", () => {
             total_matching: 3,
           },
         }),
-        { status: 200, headers: { "Content-Type": "application/json" } }
+        { status: 200, headers: { "Content-Type": "application/json" } },
       );
     };
 
@@ -232,14 +268,17 @@ describe("SteamReviewsClient Pagination Logic", () => {
         JSON.stringify({
           response: {
             reviews: [
-              makeReview({ recommendationid: "loop-1", review: "Repeated review" }),
+              makeReview({
+                recommendationid: "loop-1",
+                review: "Repeated review",
+              }),
             ],
             // Cursor never advances
             cursor: "static_cursor",
             total_matching: 100,
           },
         }),
-        { status: 200, headers: { "Content-Type": "application/json" } }
+        { status: 200, headers: { "Content-Type": "application/json" } },
       );
     };
 
@@ -266,7 +305,9 @@ describe("SteamReviewsClient Pagination Logic", () => {
   test("iteratePages yields cursor metadata, preserves unknown fields, and honors AbortSignal", async () => {
     let callCount = 0;
 
-    const mockFetch = async (input: string | URL | Request): Promise<Response> => {
+    const mockFetch = async (
+      input: string | URL | Request,
+    ): Promise<Response> => {
       callCount++;
       const urlString = input instanceof Request ? input.url : input.toString();
       const url = new URL(urlString);
@@ -285,7 +326,7 @@ describe("SteamReviewsClient Pagination Logic", () => {
               total_matching: 10,
             },
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
 
@@ -299,7 +340,7 @@ describe("SteamReviewsClient Pagination Logic", () => {
             total_matching: 10,
           },
         }),
-        { status: 200, headers: { "Content-Type": "application/json" } }
+        { status: 200, headers: { "Content-Type": "application/json" } },
       );
     };
 
@@ -324,7 +365,10 @@ describe("SteamReviewsClient Pagination Logic", () => {
       expect(pages.length).toBe(1);
       expect(pages[0]?.nextCursor).toBe("cursor_2");
       expect(pages[0]?.reviews.length).toBe(2);
-      expect((pages[0]?.reviews[0] as Record<string, unknown> | undefined)?.extra_flag).toBe("kept");
+      expect(
+        (pages[0]?.reviews[0] as Record<string, unknown> | undefined)
+          ?.extra_flag,
+      ).toBe("kept");
       expect(pages[0]?.reviews[1]?.recommendationid).toBe("ok-2");
     } finally {
       globalThis.fetch = originalFetch;
@@ -348,7 +392,7 @@ describe("SteamReviewsClient Pagination Logic", () => {
             total_matching: 2,
           },
         }),
-        { status: 200, headers: { "Content-Type": "application/json" } }
+        { status: 200, headers: { "Content-Type": "application/json" } },
       );
 
     const originalFetch = globalThis.fetch;
@@ -361,7 +405,7 @@ describe("SteamReviewsClient Pagination Logic", () => {
           appid: 3263320,
           limit: 2,
           delayMs: 0,
-        })
+        }),
       ).rejects.toThrow(SchemaValidationError);
     } finally {
       globalThis.fetch = originalFetch;

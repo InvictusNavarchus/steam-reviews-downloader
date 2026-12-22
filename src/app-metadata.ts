@@ -9,10 +9,17 @@ const appDetailsSchema = z.object({
 const storeResponseSchema = z.record(z.string(), appDetailsSchema);
 
 export function formatAppName(name: string | null): string | null {
-  return stripANSI(name ?? "").replace(/[\s\p{Cc}]+/gu, " ").trim() || null;
+  return (
+    stripANSI(name ?? "")
+      .replace(/[\s\p{Cc}]+/gu, " ")
+      .trim() || null
+  );
 }
 
-export async function fetchAppName(appid: number, signal?: AbortSignal): Promise<string | null> {
+export async function fetchAppName(
+  appid: number,
+  signal?: AbortSignal,
+): Promise<string | null> {
   try {
     const result = await ky
       .get("https://store.steampowered.com/api/appdetails", {
@@ -28,7 +35,11 @@ export async function fetchAppName(appid: number, signal?: AbortSignal): Promise
           retryOnTimeout: true,
           shouldRetry: ({ error }) => {
             // Ky does not recognize Bun's temporary DNS error as a network error.
-            if (error instanceof TypeError && "code" in error && error.code === "EAI_AGAIN") {
+            if (
+              error instanceof TypeError &&
+              "code" in error &&
+              error.code === "EAI_AGAIN"
+            ) {
               return true;
             }
             return undefined;
@@ -40,12 +51,16 @@ export async function fetchAppName(appid: number, signal?: AbortSignal): Promise
 
     const name = result[appid]?.data.name ?? null;
     if (name === null) {
-      console.warn(`Could not look up the name for App ${appid}. Steam returned no app details.`);
+      console.warn(
+        `Could not look up the name for App ${appid}. Steam returned no app details.`,
+      );
     }
     return name;
   } catch (error) {
     if (!signal?.aborted) {
-      console.warn(`Could not look up the name for App ${appid}. ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(
+        `Could not look up the name for App ${appid}. ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
     return null;
   }
