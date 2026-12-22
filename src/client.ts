@@ -1,15 +1,15 @@
 import ky, { type KyInstance, SchemaValidationError } from "ky";
 import {
   PURCHASE_TYPE_API_VALUES,
+  type PurchaseType,
   REVIEW_FILTER_API_VALUES,
   REVIEW_TYPE_API_VALUES,
-  type PurchaseType,
   type ReviewFilter,
   type ReviewType,
 } from "./filters.ts";
 import {
-  getAppReviewsResponseSchema,
   type GetAppReviewsResponse,
+  getAppReviewsResponseSchema,
   type QuerySummary,
   type Review,
 } from "./review-schema.ts";

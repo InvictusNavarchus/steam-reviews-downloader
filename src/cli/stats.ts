@@ -1,7 +1,7 @@
+import { resolve } from "node:path";
 import { createTable } from "@visulima/tabular";
 import { NO_BORDER } from "@visulima/tabular/style";
 import { stringWidth } from "bun";
-import { resolve } from "node:path";
 import type { CAC } from "cac";
 import { fetchAppName, formatAppName } from "../app-metadata.ts";
 import {

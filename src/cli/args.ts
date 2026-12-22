@@ -1,8 +1,8 @@
 import {
   PURCHASE_TYPE_API_VALUES,
+  type PurchaseType,
   REVIEW_FILTER_API_VALUES,
   REVIEW_TYPE_API_VALUES,
-  type PurchaseType,
   type ReviewFilter,
   type ReviewType,
 } from "../filters.ts";

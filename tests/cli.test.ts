@@ -1,9 +1,8 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readdirSync, rmSync, symlinkSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { SteamReviewsClient } from "../src/client.ts";
 import {
   parseExportFormat,
   parseNonNegativeInt,
@@ -19,6 +18,7 @@ import {
 import { createFetchRun, recordPage } from "../src/cli/fetch-state.ts";
 import { inferAppIdFromPath, runImport } from "../src/cli/import.ts";
 import { formatEpochDate, runStats } from "../src/cli/stats.ts";
+import { SteamReviewsClient } from "../src/client.ts";
 import { ReviewsDatabase, type ScrapeQueryKey } from "../src/db.ts";
 import type { Review } from "../src/review-schema.ts";
 
