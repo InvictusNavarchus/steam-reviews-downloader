@@ -6,7 +6,7 @@
   "scripts": {
     "start": "bun run src/index.ts",
     "test": "bun test",
-    "typecheck": "bun check",
+    "typecheck": "bun check --no-script",
     "format": "biome format --write",
     "lint": "biome lint",
     "check": "biome check",
