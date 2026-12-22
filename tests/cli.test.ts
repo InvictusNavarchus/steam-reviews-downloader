@@ -680,15 +680,15 @@ describe("SQLite CLI Pipeline", () => {
       "recent · language all · recommendation all · purchase all",
     );
     expect(details).toContain("Completed (refresh pending)");
-    expect(details).toMatch(/^  Stored matching +2$/m);
-    expect(details).toMatch(/^  Steam estimate +32,681$/m);
-    expect(details).toMatch(/^  Pages fetched +1$/m);
+    expect(details).toMatch(/^ {2}Stored matching +2$/m);
+    expect(details).toMatch(/^ {2}Steam estimate +32,681$/m);
+    expect(details).toMatch(/^ {2}Pages fetched +1$/m);
     expect(details).toContain(
       "recent · language english · recommendation positive · purchase steam",
     );
-    expect(details).toMatch(/^  Status +In progress$/m);
-    expect(details).toMatch(/^  Stored matching +1$/m);
-    expect(details).toMatch(/^  Steam estimate +4$/m);
+    expect(details).toMatch(/^ {2}Status +In progress$/m);
+    expect(details).toMatch(/^ {2}Stored matching +1$/m);
+    expect(details).toMatch(/^ {2}Steam estimate +4$/m);
     expect(details).not.toContain("Small Game");
 
     expect(runCli(dir, "stats", "--appid", "101").stdout.toString()).toContain(
