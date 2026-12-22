@@ -103,4 +103,6 @@ bun run start --help
 bun run start export --help
 bun test
 bun run typecheck
+bun run check       # Biome: format, lint and import order
+bun run check:fix   # apply formatting and safe fixes
 ```
