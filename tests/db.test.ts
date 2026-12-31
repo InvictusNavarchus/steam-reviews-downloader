@@ -154,22 +154,35 @@ describe("ReviewsDatabase", () => {
     expect(refresh2.unchanged).toBe(1);
   });
 
-  test("preserves unknown fields losslessly in raw_json", () => {
+  test("exports typed reviews from columns and preserves omitted fields and explicit zeros", () => {
     using store = new ReviewsDatabase(":memory:");
-
-    const withExtra = makeRecord({
-      recommendationid: "extra-1",
-      future_valve_metric: 42,
+    expect(
+      store.db
+        .query(
+          "SELECT 1 FROM pragma_table_info('reviews') WHERE name='raw_json'",
+        )
+        .get(),
+    ).toBeNull();
+    const record = makeRecord({
+      author: {
+        steamid: "76561198000000001",
+        playtime_forever: 0,
+        playtime_last_two_weeks: 0,
+        deck_playtime_at_review: 0,
+        last_played: 0,
+      },
+      developer_response: "",
+      timestamp_dev_responded: 0,
+      hardware: { system_ram: "8192", vram_size: 4096 },
+      voted_up: false,
+      received_for_free: true,
+      written_during_early_access: true,
+      primarily_steam_deck: true,
+      refunded: true,
     });
-
-    const result = store.upsertBatch(425210, [withExtra]);
-    expect(result.inserted).toBe(1);
-
-    const exported = Array.from(store.iterateRawJson({ appid: 425210 })).map(
-      (line) => JSON.parse(line),
-    );
-    expect(exported.length).toBe(1);
-    expect(exported[0]?.future_valve_metric).toBe(42);
+    store.upsertBatch(42, [record]);
+    const [serialized] = store.iterateRawJson();
+    expect(JSON.parse(serialized ?? "null")).toStrictEqual(record);
   });
 
   test("keeps FTS5 index synchronized across inserts, upsert updates, and deletes", () => {
@@ -229,7 +242,7 @@ describe("ReviewsDatabase", () => {
     ).toEqual(["fts-2"]);
   });
 
-  test("filters exported raw_json by appid, language, reviewType, and limit", () => {
+  test("filters serialized reviews by appid, language, reviewType, and limit", () => {
     using store = new ReviewsDatabase(":memory:");
 
     store.upsertBatch(10, [
@@ -336,20 +349,19 @@ describe("ReviewsDatabase", () => {
           review: string;
           timestamp_updated: number;
           votes_up: number;
-          raw_json: string;
         },
         [number, string]
       >(
-        "SELECT review, timestamp_updated, votes_up, raw_json FROM reviews WHERE appid = ? AND recommendationid = ?",
+        "SELECT review, timestamp_updated, votes_up FROM reviews WHERE appid = ? AND recommendationid = ?",
       )
       .get(751780, "rev-1");
 
     expect(storedAfterStale?.review).toBe("Updated newer review text");
     expect(storedAfterStale?.timestamp_updated).toBe(200);
     expect(storedAfterStale?.votes_up).toBe(10);
-    expect(JSON.parse(storedAfterStale!.raw_json).review).toBe(
-      "Updated newer review text",
-    );
+    expect(
+      JSON.parse(Array.from(store.iterateRawJson())[0] ?? "null").review,
+    ).toBe("Updated newer review text");
     expect(store.searchReviews("Stale", { appid: 751780 })).toEqual([]);
     expect(
       store

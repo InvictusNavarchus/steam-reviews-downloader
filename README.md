@@ -64,6 +64,24 @@ bun run start fetch 3263320 --filter updated --refresh
 
 Use `--fresh` to restart from page one while keeping stored reviews.
 
+## Upgrading an existing database
+
+New databases store each review in structured columns. For a database with `reviews.raw_json`, read-only stats and exports still work. Before fetching, importing or backfilling names, stop other writers and make a separate SQLite backup. Then run the one-time migration on the database you intend to upgrade.
+
+```bash
+bun run start migrate --db ./reviews.sqlite
+```
+
+The command operates on all apps. It restores missing playtimes that older versions recorded as zero and preserves explicit zeros. It checks each reconstructed review against the stored JSON before dropping the column. Unexpected fields, conflicting App IDs or mismatched values roll back the transaction. Inspect the reported review and resolve the discrepancy before retrying.
+
+After committing, the command runs `VACUUM` to reclaim space. Allow extra disk space for the write-ahead log and temporary database. If compaction fails, the migration remains committed. Free space and run SQLite's `VACUUM` separately. Older downloader versions require the pre-migration backup.
+
+## Handling Steam API changes
+
+Fetch validates the entire response, including nested author, hardware and summary fields. An unexpected field, missing required value, wrong type or invalid JSON stops the run before that page or its cursor is saved. The error identifies the app and reports the validation issue. Look for `steam-rejected-<appid>-<uuid>.json` in the working directory. It contains the response body and may include player data. Keep it private.
+
+After updating the schema and storage mapping, repeat the same fetch without `--fresh`. Keep `--refresh` for a refresh.
+
 ## Import and export
 
 ```bash
@@ -72,12 +90,15 @@ bun run start import reviews-3263320.ndjson
 bun run start import custom-dump.json --appid 3263320
 ```
 
+- Structured databases reconstruct reviews from columns and omit missing optional fields. Legacy databases use the stored review JSON. Key order and JSON formatting may change.
 - Export defaults to NDJSON. Use `--output sample.json` for a JSON array and `--overwrite` to replace an existing file.
 - Run `bun run start export` without an App ID to include all apps, with each review carrying its App ID.
 - On import, rows without an App ID use `--appid` or a filename like `reviews-3263320.ndjson`. If you pass `--appid`, it must agree with any embedded IDs.
+- Unknown fields stop the import. Invalid JSON array files and missing, invalid or conflicting App IDs also stop it. Earlier batches remain committed.
+- Imports count malformed NDJSON lines as skipped. Other review validation failures, such as unpaired Unicode surrogates in review text, skip the affected rows and produce a summary warning.
 - For a filename made entirely of digits or starting with a dash, include its directory, for example `./001` or `./-dump.ndjson`.
 
-For direct SQLite queries, use `apps` for cached app names, `reviews` for review fields and original JSON, `reviews_fts` for text search, and `scrape_state` for saved progress. Join `apps` to `reviews` on `appid`. See the [review field reference](docs/review-fields.md) for units, missing values, and collection metadata.
+For direct SQLite queries, use `apps` for cached app names, `reviews` for structured review fields, `reviews_fts` for text search, and `scrape_state` for saved progress. Join `apps` to `reviews` on `appid`. See the [review field reference](docs/review-fields.md) for units, missing values, and collection metadata.
 
 ## Query stored reviews
 

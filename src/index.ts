@@ -2,6 +2,7 @@ import { cac } from "cac";
 import { registerExportCommand } from "./cli/export.ts";
 import { registerFetchCommand } from "./cli/fetch.ts";
 import { registerImportCommand } from "./cli/import.ts";
+import { registerMigrateCommand } from "./cli/migrate.ts";
 import { registerStatsCommand } from "./cli/stats.ts";
 
 async function main(): Promise<void> {
@@ -15,6 +16,7 @@ async function main(): Promise<void> {
   registerFetchCommand(cli);
   registerExportCommand(cli);
   registerImportCommand(cli);
+  registerMigrateCommand(cli);
   registerStatsCommand(cli);
   if (Bun.argv.length === 2) {
     cli.outputHelp();

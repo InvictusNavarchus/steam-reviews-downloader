@@ -6,6 +6,7 @@ out
 dist
 *.tgz
 *.sqlite
+steam-rejected-*.json
 *.sqlite-wal
 *.sqlite-shm
 
