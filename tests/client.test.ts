@@ -151,6 +151,24 @@ describe("Steam Reviews Schema Validation", () => {
     }
   });
 
+  test("rejects unpaired surrogates in scalar text before page persistence", () => {
+    const bad = "\udc00";
+    for (const fields of [
+      { recommendationid: bad },
+      { author: { ...makeReview().author, steamid: bad } },
+      { language: bad },
+      { review: bad },
+      { developer_response: bad },
+    ]) {
+      expect(() => reviewSchema.parse(makeReview(fields))).toThrow(
+        "unpaired Unicode surrogate",
+      );
+    }
+    expect(() =>
+      getAppReviewsResponseSchema.parse({ response: { cursor: bad } }),
+    ).toThrow("unpaired Unicode surrogate");
+  });
+
   test("rejects malformed review items strictly", () => {
     expect(reviewSchema.safeParse({ review: "no id" }).success).toBe(false);
     expect(

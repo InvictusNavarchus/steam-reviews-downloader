@@ -335,6 +335,25 @@ describe("SQLite CLI Pipeline", () => {
     expect(db.countReviews(101)).toBe(1);
   });
 
+  test("import rejects unpaired surrogates and round-trips valid Unicode", async () => {
+    const dir = createTempDir();
+    const input = "reviews-101.json";
+    const valid = reviewFixture("2", 2000, { review: "a😀b" });
+    await Bun.write(
+      join(dir, input),
+      JSON.stringify([reviewFixture("1", 1000, { review: "a\ud800b" }), valid]),
+    );
+    const result = runCli(dir, "import", input);
+    expect(result.exitCode).toBe(0);
+    expect(result.stderr.toString()).toContain(
+      "review: Text contains an unpaired Unicode surrogate",
+    );
+    using db = new ReviewsDatabase(join(dir, "reviews.sqlite"));
+    expect(
+      Array.from(db.iterateRawJson(), (line) => JSON.parse(line)),
+    ).toStrictEqual([valid]);
+  });
+
   test("migration checks every legacy review before committing repairs and dropping raw JSON", async () => {
     const dir = createTempDir();
     const path = join(dir, "reviews.sqlite");

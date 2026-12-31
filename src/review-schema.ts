@@ -2,9 +2,18 @@ import { z } from "zod";
 
 const nonNegativeInt = z.number().int().nonnegative();
 
-const nonBlankId = z
+// SQLite replaces unpaired surrogates in directly bound text with U+FFFD.
+const sqliteText = z
   .string()
-  .refine((val) => val.trim().length > 0, "ID must not be blank");
+  .refine(
+    (value) => value.isWellFormed(),
+    "Text contains an unpaired Unicode surrogate",
+  );
+
+const nonBlankId = sqliteText.refine(
+  (val) => val.trim().length > 0,
+  "ID must not be blank",
+);
 
 export const authorSchema = z.strictObject({
   steamid: nonBlankId,
@@ -27,8 +36,8 @@ export const hardwareSchema = z.strictObject({
 export const reviewSchema = z.strictObject({
   recommendationid: nonBlankId,
   author: authorSchema,
-  language: z.string(),
-  review: z.string(),
+  language: sqliteText,
+  review: sqliteText,
   timestamp_created: z.number().int(),
   timestamp_updated: z.number().int(),
   voted_up: z.boolean(),
@@ -39,7 +48,7 @@ export const reviewSchema = z.strictObject({
   steam_purchase: z.boolean(),
   received_for_free: z.boolean(),
   written_during_early_access: z.boolean(),
-  developer_response: z.string().optional(),
+  developer_response: sqliteText.optional(),
   timestamp_dev_responded: z.number().int().optional(),
   primarily_steam_deck: z.boolean(),
   refunded: z.boolean(),
@@ -64,7 +73,7 @@ export const getAppReviewsResponseSchema = z.strictObject({
   response: z.strictObject({
     query_summary: querySummarySchema.optional(),
     reviews: z.array(reviewSchema).default([]),
-    cursor: z.string().optional(),
+    cursor: sqliteText.optional(),
     day_range_used: z.number().int().optional(),
     total_matching: z.number().int().optional(),
   }),
