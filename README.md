@@ -64,6 +64,12 @@ bun run start fetch 3263320 --filter updated --refresh
 
 Use `--fresh` to restart from page one while keeping stored reviews.
 
+## Handling Steam API changes
+
+Fetch validates the entire response, including nested author, hardware and summary fields. An unexpected field, missing required value, wrong type or invalid JSON stops the run before that page or its cursor is saved. The error identifies the app and reports the validation issue. Look for `steam-rejected-<appid>-<uuid>.json` in the working directory. It contains the response body and may include player data. Keep it private.
+
+After updating the schema and storage mapping, repeat the same fetch without `--fresh`. Keep `--refresh` for a refresh. Imports allow an embedded App ID and stop on unknown fields. Earlier batches remain committed. Other malformed import records are counted as skipped.
+
 ## Import and export
 
 ```bash

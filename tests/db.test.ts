@@ -154,24 +154,6 @@ describe("ReviewsDatabase", () => {
     expect(refresh2.unchanged).toBe(1);
   });
 
-  test("preserves unknown fields losslessly in raw_json", () => {
-    using store = new ReviewsDatabase(":memory:");
-
-    const withExtra = makeRecord({
-      recommendationid: "extra-1",
-      future_valve_metric: 42,
-    });
-
-    const result = store.upsertBatch(425210, [withExtra]);
-    expect(result.inserted).toBe(1);
-
-    const exported = Array.from(store.iterateRawJson({ appid: 425210 })).map(
-      (line) => JSON.parse(line),
-    );
-    expect(exported.length).toBe(1);
-    expect(exported[0]?.future_valve_metric).toBe(42);
-  });
-
   test("keeps FTS5 index synchronized across inserts, upsert updates, and deletes", () => {
     using store = new ReviewsDatabase(":memory:");
 

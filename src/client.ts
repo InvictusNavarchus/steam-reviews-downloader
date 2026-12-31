@@ -1,4 +1,6 @@
-import ky, { type KyInstance, SchemaValidationError } from "ky";
+import { writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import ky, { type KyInstance } from "ky";
 import {
   PURCHASE_TYPE_API_VALUES,
   type PurchaseType,
@@ -161,7 +163,10 @@ export const DEFAULT_DELAY_MS = 300;
 export class SteamReviewsClient {
   private readonly http: KyInstance;
 
-  constructor(apiKey?: string) {
+  constructor(
+    apiKey?: string,
+    private readonly failureDir = process.cwd(),
+  ) {
     this.http = ky.create({
       baseUrl: "https://api.steampowered.com/",
       timeout: 15_000,
@@ -202,22 +207,31 @@ export class SteamReviewsClient {
   async fetchPage(params: GetAppReviewsParams): Promise<GetAppReviewsResponse> {
     const payload = buildRequestPayload(params);
 
+    const text = await this.http
+      .get("IUserReviewsService/GetAppReviews/v1/", {
+        searchParams: { input_json: JSON.stringify(payload) },
+      })
+      .text();
+
     try {
-      return await this.http
-        .get("IUserReviewsService/GetAppReviews/v1/", {
-          searchParams: {
-            input_json: JSON.stringify(payload),
-          },
-        })
-        .json(getAppReviewsResponseSchema);
+      const data: unknown = JSON.parse(text);
+      return getAppReviewsResponseSchema.parse(data);
     } catch (error) {
-      if (error instanceof SchemaValidationError) {
-        console.error(
-          "[SteamReviewsClient] Schema validation error on response:",
-          error.issues,
-        );
+      const file = resolve(
+        this.failureDir,
+        `steam-rejected-${params.appid}-${crypto.randomUUID()}.json`,
+      );
+      let diagnostic: string;
+      try {
+        await writeFile(file, text, { flag: "wx", mode: 0o600 });
+        diagnostic = `Response saved to ${file}`;
+      } catch (saveError) {
+        diagnostic = `Could not save response to ${file}: ${String(saveError)}`;
       }
-      throw error;
+      throw new Error(
+        `Invalid Steam response for App ID ${params.appid}. ${diagnostic}\n${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
+      );
     }
   }
 

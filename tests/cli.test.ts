@@ -300,6 +300,17 @@ describe("SQLite CLI Pipeline", () => {
     expect(db.countReviews(202)).toBe(1);
   });
 
+  test("rejects unknown import fields instead of silently dropping data", async () => {
+    const dir = createTempDir();
+    await Bun.write(
+      join(dir, "reviews-101.json"),
+      JSON.stringify([reviewFixture("1", 1000, { new_field: 1 })]),
+    );
+    const result = runCli(dir, "import", "reviews-101.json");
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain("new_field");
+  });
+
   test("reports a bounded diagnostic when skipping schema-invalid rows on import", async () => {
     const dir = createTempDir();
     const input = "reviews-101.ndjson";
@@ -779,6 +790,65 @@ describe("SQLite CLI Pipeline", () => {
     });
   });
 
+  test("a changed Steam page leaves the previous cursor and rows intact", async () => {
+    const dir = createTempDir();
+    const dbPath = join(dir, "reviews.sqlite");
+    {
+      using db = new ReviewsDatabase(dbPath);
+      db.db.run("INSERT INTO apps VALUES (999,'Game')");
+    }
+    const original = globalThis.fetch;
+    let calls = 0;
+    const failed = {
+      response: {
+        reviews: [
+          reviewFixture("2", 2),
+          reviewFixture("3", 3, { future_flag: true }),
+        ],
+        cursor: "lost",
+      },
+    };
+    globalThis.fetch = (async () =>
+      Response.json(
+        ++calls === 1
+          ? { response: { reviews: [reviewFixture("1", 1)], cursor: "retry" } }
+          : failed,
+      )) as unknown as typeof fetch;
+    const query = {
+      filter: "recent",
+      languages: ["all"],
+      reviewType: "all",
+      purchaseType: "all",
+    } as const;
+    try {
+      await expect(
+        runFetch({
+          ...query,
+          languages: ["all"],
+          appid: 999,
+          dbPath,
+          limit: 0,
+          delayMs: 0,
+          refresh: false,
+          fresh: false,
+          client: new SteamReviewsClient(undefined, dir),
+        }),
+      ).rejects.toThrow("future_flag");
+      expect(calls).toBe(2);
+      using db = new ReviewsDatabase(dbPath);
+      expect(db.countReviews()).toBe(1);
+      expect(
+        db.getScrapeState(999, { ...query, languages: ["all"] })?.next_cursor,
+      ).toBe("retry");
+      const file = readdirSync(dir).find((name) =>
+        name.startsWith("steam-rejected-999-"),
+      );
+      expect(await Bun.file(join(dir, file ?? "")).json()).toEqual(failed);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
   test("resumes an interrupted fetch from saved cursor and skips when already completed", async () => {
     const dir = createTempDir();
     const dbPath = join(dir, "reviews.sqlite");
@@ -1224,7 +1294,7 @@ describe("SQLite CLI Pipeline", () => {
     const r1 = reviewFixture("10", 1000, {
       language: "english",
       voted_up: true,
-      custom_tag: "v1",
+      developer_response: "Thanks",
     });
     const r2 = reviewFixture("11", 900, {
       language: "spanish",
@@ -1281,7 +1351,7 @@ describe("SQLite CLI Pipeline", () => {
 
     const ndjsonLines = (await Bun.file(ndjsonOut).text()).trim().split("\n");
     expect(ndjsonLines.length).toBe(1);
-    expect(JSON.parse(ndjsonLines[0]!).custom_tag).toBe("v1");
+    expect(JSON.parse(ndjsonLines[0] ?? "").developer_response).toBe("Thanks");
 
     // Export all apps as valid JSON array with embedded appid and round-trip into a fresh DB
     const exportJson = await runExport({

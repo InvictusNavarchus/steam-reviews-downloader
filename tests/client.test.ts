@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { SchemaValidationError } from "ky";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { SteamReviewsClient } from "../src/client.ts";
 import {
   getAppReviewsResponseSchema,
@@ -120,7 +122,7 @@ describe("Steam Reviews Schema Validation", () => {
     );
   });
 
-  test("preserves unknown fields from Steam API via looseObject", () => {
+  test("rejects unknown fields throughout Steam responses", () => {
     const rawReview = makeReview({
       recommendationid: "555",
       author: {
@@ -134,11 +136,19 @@ describe("Steam Reviews Schema Validation", () => {
       future_valve_field: { tier: "gold" },
     });
 
-    const parsed = reviewSchema.parse(rawReview) as Record<string, unknown>;
-    expect(parsed.future_valve_field).toEqual({ tier: "gold" });
-    expect((parsed.author as Record<string, unknown>).new_author_badge).toBe(
-      "veteran",
-    );
+    expect(() => reviewSchema.parse(rawReview)).toThrow("new_author_badge");
+    expect(() => reviewSchema.parse(rawReview)).toThrow("future_valve_field");
+    expect(() =>
+      reviewSchema.parse(makeReview({ hardware: { future_gpu: true } })),
+    ).toThrow("future_gpu");
+    for (const response of [
+      { future_count: 1 },
+      { query_summary: { future_count: 1 } },
+    ]) {
+      expect(() => getAppReviewsResponseSchema.parse({ response })).toThrow(
+        "future_count",
+      );
+    }
   });
 
   test("rejects malformed review items strictly", () => {
@@ -302,7 +312,7 @@ describe("SteamReviewsClient Pagination Logic", () => {
     }
   });
 
-  test("iteratePages yields cursor metadata, preserves unknown fields, and honors AbortSignal", async () => {
+  test("iteratePages yields cursor metadata and honors AbortSignal", async () => {
     let callCount = 0;
 
     const mockFetch = async (
@@ -319,7 +329,7 @@ describe("SteamReviewsClient Pagination Logic", () => {
           JSON.stringify({
             response: {
               reviews: [
-                makeReview({ recommendationid: "ok-1", extra_flag: "kept" }),
+                makeReview({ recommendationid: "ok-1" }),
                 makeReview({ recommendationid: "ok-2" }),
               ],
               cursor: "cursor_2",
@@ -365,17 +375,14 @@ describe("SteamReviewsClient Pagination Logic", () => {
       expect(pages.length).toBe(1);
       expect(pages[0]?.nextCursor).toBe("cursor_2");
       expect(pages[0]?.reviews.length).toBe(2);
-      expect(
-        (pages[0]?.reviews[0] as Record<string, unknown> | undefined)
-          ?.extra_flag,
-      ).toBe("kept");
+
       expect(pages[0]?.reviews[1]?.recommendationid).toBe("ok-2");
     } finally {
       globalThis.fetch = originalFetch;
     }
   });
 
-  test("fails fast with SchemaValidationError when Steam returns a malformed review", async () => {
+  test("saves the rejected response and fails fast when Steam returns a malformed review", async () => {
     const mockFetch = async (): Promise<Response> =>
       new Response(
         JSON.stringify({
@@ -398,16 +405,22 @@ describe("SteamReviewsClient Pagination Logic", () => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = mockFetch as unknown as typeof fetch;
 
+    const dir = mkdtempSync(join(tmpdir(), "steam-rejected-"));
     try {
-      const client = new SteamReviewsClient();
+      const client = new SteamReviewsClient("private-key", dir);
       await expect(
         client.fetchAllReviews({
           appid: 3263320,
           limit: 2,
           delayMs: 0,
         }),
-      ).rejects.toThrow(SchemaValidationError);
+      ).rejects.toThrow(/App ID 3263320[\s\S]*author/);
+      const [name] = readdirSync(dir);
+      expect(await Bun.file(join(dir, name ?? "")).text()).toEqual(
+        await (await mockFetch()).text(),
+      );
     } finally {
+      rmSync(dir, { recursive: true, force: true });
       globalThis.fetch = originalFetch;
     }
   });

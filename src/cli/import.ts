@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import type { CAC } from "cac";
 import { ReviewsDatabase } from "../db.ts";
-import { type Review, reviewSchema } from "../review-schema.ts";
+import { importedReviewSchema, type Review } from "../review-schema.ts";
 import {
   type DatabaseOptions,
   parseAppId,
@@ -93,8 +93,15 @@ export async function runImport(
   };
 
   const pushRawItem = (item: unknown) => {
-    const parsed = reviewSchema.safeParse(item);
+    const parsed = importedReviewSchema.safeParse(item);
     if (!parsed.success) {
+      const unknown = parsed.error.issues.find(
+        (issue) => issue.code === "unrecognized_keys",
+      );
+      if (unknown)
+        throw new Error(
+          `Unexpected field in ${options.inputPath} at ${unknown.path.join(".") || "review"}: ${unknown.message}`,
+        );
       skipped++;
       schemaSkipped++;
       if (firstSchemaError === undefined) {
@@ -106,9 +113,9 @@ export async function runImport(
       return;
     }
 
-    const review = parsed.data;
-    const embeddedAppId = tryParseAppId(review.appid);
-    if (Object.hasOwn(review, "appid") && embeddedAppId === undefined) {
+    const { appid, ...review } = parsed.data;
+    const embeddedAppId = tryParseAppId(appid);
+    if (Object.hasOwn(parsed.data, "appid") && embeddedAppId === undefined) {
       throw new Error(
         `Invalid embedded App ID for review ${review.recommendationid}.`,
       );
