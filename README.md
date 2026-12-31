@@ -80,7 +80,7 @@ After committing, the command runs `VACUUM` to reclaim space. Allow extra disk s
 
 Fetch validates the entire response, including nested author, hardware and summary fields. An unexpected field, missing required value, wrong type or invalid JSON stops the run before that page or its cursor is saved. The error identifies the app and reports the validation issue. Look for `steam-rejected-<appid>-<uuid>.json` in the working directory. It contains the response body and may include player data. Keep it private.
 
-After updating the schema and storage mapping, repeat the same fetch without `--fresh`. Keep `--refresh` for a refresh. Imports allow an embedded App ID and stop on unknown fields. Earlier batches remain committed. Other malformed import records are counted as skipped.
+After updating the schema and storage mapping, repeat the same fetch without `--fresh`. Keep `--refresh` for a refresh.
 
 ## Import and export
 
@@ -90,10 +90,12 @@ bun run start import reviews-3263320.ndjson
 bun run start import custom-dump.json --appid 3263320
 ```
 
-- Exports reconstruct Steam review objects from the columns, omitting missing optional fields. Key order and JSON formatting may change.
+- Structured databases reconstruct reviews from columns and omit missing optional fields. Legacy databases use the stored review JSON. Key order and JSON formatting may change.
 - Export defaults to NDJSON. Use `--output sample.json` for a JSON array and `--overwrite` to replace an existing file.
 - Run `bun run start export` without an App ID to include all apps, with each review carrying its App ID.
 - On import, rows without an App ID use `--appid` or a filename like `reviews-3263320.ndjson`. If you pass `--appid`, it must agree with any embedded IDs.
+- Unknown fields stop the import. Invalid JSON array files and missing, invalid or conflicting App IDs also stop it. Earlier batches remain committed.
+- Imports count malformed NDJSON lines as skipped. Other review validation failures, such as unpaired Unicode surrogates in review text, skip the affected rows and produce a summary warning.
 - For a filename made entirely of digits or starting with a dash, include its directory, for example `./001` or `./-dump.ndjson`.
 
 For direct SQLite queries, use `apps` for cached app names, `reviews` for structured review fields, `reviews_fts` for text search, and `scrape_state` for saved progress. Join `apps` to `reviews` on `appid`. See the [review field reference](docs/review-fields.md) for units, missing values, and collection metadata.
