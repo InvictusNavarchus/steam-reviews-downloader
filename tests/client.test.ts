@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SteamReviewsClient } from "../src/client.ts";
@@ -434,7 +434,12 @@ describe("SteamReviewsClient Pagination Logic", () => {
         }),
       ).rejects.toThrow(/App ID 3263320[\s\S]*author/);
       const [name] = readdirSync(dir);
-      expect(await Bun.file(join(dir, name ?? "")).text()).toEqual(
+      if (!name) throw new Error("Missing rejected response file");
+      const path = join(dir, name);
+      if (process.platform !== "win32") {
+        expect(statSync(path).mode & 0o777).toBe(0o600);
+      }
+      expect(await Bun.file(path).text()).toEqual(
         await (await mockFetch()).text(),
       );
     } finally {
