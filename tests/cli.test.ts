@@ -335,6 +335,60 @@ describe("SQLite CLI Pipeline", () => {
     expect(db.countReviews(101)).toBe(1);
   });
 
+  test("migration checks every legacy review before committing repairs and dropping raw JSON", async () => {
+    const dir = createTempDir();
+    const path = join(dir, "reviews.sqlite");
+    const first = reviewFixture("1", 1);
+    const second = reviewFixture("2", 2);
+    delete first.author.playtime_at_review;
+    delete first.author.deck_playtime_at_review;
+    {
+      using db = new ReviewsDatabase(path);
+      db.upsertBatch(101, [first, second]);
+      db.db.run("ALTER TABLE reviews ADD COLUMN raw_json TEXT");
+      db.db.run(
+        "UPDATE reviews SET raw_json=?,author_playtime_at_review=0,author_deck_playtime_at_review=0 WHERE recommendationid='1'",
+        [JSON.stringify(first)],
+      );
+      db.db.run("UPDATE reviews SET raw_json=? WHERE recommendationid='2'", [
+        JSON.stringify({ ...second, future_key: 1 }),
+      ]);
+    }
+    expect(() => new ReviewsDatabase(path)).toThrow("migrate");
+    const rejected = runCli(dir, "migrate");
+    expect(rejected.exitCode).toBe(1);
+    expect(rejected.stderr.toString()).toContain("future_key");
+    {
+      using db = new Database(path);
+      expect(
+        db
+          .query(
+            "SELECT author_playtime_at_review AS p FROM reviews WHERE recommendationid='1'",
+          )
+          .get(),
+      ).toEqual({ p: 0 });
+      db.run("UPDATE reviews SET raw_json=? WHERE recommendationid='2'", [
+        JSON.stringify({ ...second, review: "different" }),
+      ]);
+    }
+    expect(runCli(dir, "migrate").stderr.toString()).toContain(
+      "cannot reproduce",
+    );
+    {
+      using db = new Database(path);
+      db.run("UPDATE reviews SET raw_json=? WHERE recommendationid='2'", [
+        JSON.stringify({ ...second, appid: "101" }),
+      ]);
+    }
+    expect(runCli(dir, "migrate").exitCode).toBe(0);
+    expect(runCli(dir, "migrate").exitCode).toBe(0);
+    using db = new ReviewsDatabase(path);
+    expect(
+      Array.from(db.iterateRawJson(), (line) => JSON.parse(line)),
+    ).toStrictEqual([second, first]);
+    expect(db.searchReviews("body")).toHaveLength(2);
+  });
+
   test("exports the stored App ID even when legacy raw JSON contains a different one", async () => {
     const dir = createTempDir();
     const dbPath = join(dir, "reviews.sqlite");
@@ -343,6 +397,8 @@ describe("SQLite CLI Pipeline", () => {
     {
       using db = new ReviewsDatabase(dbPath);
       db.upsertBatch(202, [raw]);
+      db.db.run("ALTER TABLE reviews ADD COLUMN raw_json TEXT");
+      db.db.run("UPDATE reviews SET raw_json = ?", [JSON.stringify(raw)]);
     }
 
     await runExport({ dbPath, outputPath, format: "json" });
@@ -494,7 +550,7 @@ describe("SQLite CLI Pipeline", () => {
     }
     {
       using db = new Database(dbPath);
-      db.run("UPDATE reviews SET raw_json = 'bad json'");
+      db.run("UPDATE reviews SET hardware_json = 'bad json'");
     }
     await Bun.write(outputPath, "existing output");
     await expect(

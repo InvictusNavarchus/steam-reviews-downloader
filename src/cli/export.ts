@@ -163,7 +163,7 @@ export async function runExport(
     throw outputExistsError();
   }
 
-  // Keep single-app exports as untouched raw Steam JSON; attach appid on all-app exports
+  // Attach appid only on all-app exports
   // so multi-app dumps identify each review's game and can round-trip on import.
   const includeAppId = options.appid === undefined;
   let exportedCount = 0;

@@ -88,7 +88,7 @@ export interface SearchReviewResult {
   rank: number;
 }
 
-type ExtractedReviewColumns = {
+export type ExtractedReviewColumns = {
   appid: number;
   recommendationid: string;
   author_steamid: string;
@@ -115,7 +115,6 @@ type ExtractedReviewColumns = {
   primarily_steam_deck: number;
   refunded: number;
   hardware_json: string | null;
-  raw_json: string;
   ingested_at: number;
 };
 
@@ -166,9 +165,49 @@ function extractColumns(
     primarily_steam_deck: review.primarily_steam_deck ? 1 : 0,
     refunded: review.refunded ? 1 : 0,
     hardware_json: review.hardware ? JSON.stringify(review.hardware) : null,
-    raw_json: JSON.stringify(review),
     ingested_at: ingestedAt,
   };
+}
+
+export function reconstructReview(row: ExtractedReviewColumns): Review {
+  return {
+    recommendationid: row.recommendationid,
+    author: {
+      steamid: row.author_steamid,
+      num_reviews: row.author_num_reviews ?? undefined,
+      playtime_forever: row.author_playtime_forever,
+      playtime_last_two_weeks: row.author_playtime_last_two_weeks,
+      playtime_at_review: row.author_playtime_at_review ?? undefined,
+      deck_playtime_at_review: row.author_deck_playtime_at_review ?? undefined,
+      last_played: row.author_last_played,
+    },
+    language: row.language,
+    review: row.review,
+    timestamp_created: row.timestamp_created,
+    timestamp_updated: row.timestamp_updated,
+    voted_up: row.voted_up === 1,
+    votes_up: row.votes_up,
+    votes_funny: row.votes_funny,
+    weighted_vote_score: row.weighted_vote_score,
+    comment_count: row.comment_count,
+    steam_purchase: row.steam_purchase === 1,
+    received_for_free: row.received_for_free === 1,
+    written_during_early_access: row.written_during_early_access === 1,
+    developer_response: row.developer_response ?? undefined,
+    timestamp_dev_responded: row.timestamp_dev_responded ?? undefined,
+    primarily_steam_deck: row.primarily_steam_deck === 1,
+    refunded: row.refunded === 1,
+    hardware:
+      row.hardware_json === null ? undefined : JSON.parse(row.hardware_json),
+  };
+}
+
+export function hasRawJson(db: Database): boolean {
+  return (
+    db
+      .query("SELECT 1 FROM pragma_table_info('reviews') WHERE name='raw_json'")
+      .get() !== null
+  );
 }
 
 const SCHEMA_SQL = `
@@ -204,7 +243,6 @@ CREATE TABLE IF NOT EXISTS reviews (
   primarily_steam_deck INTEGER NOT NULL,
   refunded INTEGER NOT NULL,
   hardware_json TEXT,
-  raw_json TEXT NOT NULL,
   ingested_at INTEGER NOT NULL,
   PRIMARY KEY (appid, recommendationid)
 );
@@ -297,7 +335,6 @@ INSERT INTO reviews (
   primarily_steam_deck,
   refunded,
   hardware_json,
-  raw_json,
   ingested_at
 ) VALUES (
   $appid,
@@ -326,7 +363,6 @@ INSERT INTO reviews (
   $primarily_steam_deck,
   $refunded,
   $hardware_json,
-  $raw_json,
   $ingested_at
 )
 ON CONFLICT(appid, recommendationid) DO UPDATE SET
@@ -354,7 +390,6 @@ ON CONFLICT(appid, recommendationid) DO UPDATE SET
   primarily_steam_deck = excluded.primarily_steam_deck,
   refunded = excluded.refunded,
   hardware_json = excluded.hardware_json,
-  raw_json = excluded.raw_json,
   ingested_at = excluded.ingested_at
 WHERE reviews.timestamp_updated IS NULL
    OR (excluded.timestamp_updated IS NOT NULL AND excluded.timestamp_updated >= reviews.timestamp_updated)
@@ -538,7 +573,7 @@ export class ReviewsReader implements Disposable {
     }
 
     const sql = `
-      SELECT appid, raw_json
+      SELECT *
       FROM reviews
       ${whereClause}
       ORDER BY appid ASC, timestamp_created DESC, recommendationid DESC
@@ -546,12 +581,15 @@ export class ReviewsReader implements Disposable {
     `;
 
     const stmt = this.db.prepare<
-      { appid: number; raw_json: string },
+      ExtractedReviewColumns & { raw_json?: string },
       SQLQueryBindings[]
     >(sql);
     try {
       for (const row of stmt.iterate(...params)) {
-        yield { appid: row.appid, rawJson: row.raw_json };
+        yield {
+          appid: row.appid,
+          rawJson: row.raw_json ?? JSON.stringify(reconstructReview(row)),
+        };
       }
     } finally {
       stmt.finalize();
@@ -559,7 +597,7 @@ export class ReviewsReader implements Disposable {
   }
 
   /**
-   * Streams raw_json strings matching optional filters without loading all rows into memory.
+   * Streams serialized reviews matching optional filters without loading all rows into memory.
    */
   *iterateRawJson(
     options: ExportFilterOptions = {},
@@ -700,6 +738,12 @@ export class ReviewsDatabase extends ReviewsReader {
 
   constructor(filename = "reviews.sqlite", { create = true } = {}) {
     super(new Database(filename, { create, strict: true }));
+    if (hasRawJson(this.db)) {
+      this.db.close();
+      throw new Error(
+        `Legacy review storage. Back up the database and run bun run start migrate --db "${filename}" before writing.`,
+      );
+    }
     this.db.run("PRAGMA journal_mode = WAL;");
     this.db.run("PRAGMA synchronous = NORMAL;");
     this.db.run("PRAGMA busy_timeout = 5000;");

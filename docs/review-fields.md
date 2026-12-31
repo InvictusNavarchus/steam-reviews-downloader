@@ -32,7 +32,6 @@ Each row represents the latest stored version of a review, keyed by `(appid, rec
 | `refunded`                                      | Steam reports that the author refunded the app (1 = yes, 0 = no).                                                              |
 | `developer_response`, `timestamp_dev_responded` | Developer response text and Unix response timestamp, when available.                                                           |
 | `hardware_json`                                 | Optional hardware JSON reported with the review. RAM and VRAM are reported in MB and may be represented as numbers or strings. |
-| `raw_json`                                      | Stored source review JSON, including fields beyond the extracted columns.                                                      |
 
 Check actual NULL coverage before using optional fields for analysis. Missing playtime represents unavailable information, while zero minutes is a recorded value. Older databases may allow NULL in additional columns. Recommendation percentages should identify the denominator, especially when filtering out empty reviews or records with missing metadata.
 
