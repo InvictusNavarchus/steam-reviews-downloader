@@ -935,6 +935,7 @@ describe("SQLite CLI Pipeline", () => {
       spyOn(client, "iteratePages").mockImplementation(
         async function* (options) {
           expect(options.initialCursor).toBe("saved");
+          yield* [];
         },
       );
       const warn = spyOn(console, "warn").mockImplementation(() => {});
